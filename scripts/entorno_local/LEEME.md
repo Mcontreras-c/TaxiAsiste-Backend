@@ -44,6 +44,15 @@ cd C:\TaxiAsisteAPP\TaxiAsiste-Backend
 ```
 Conserva 7 días y verifica cada respaldo con `pg_restore -l`. Copiar la carpeta a un pendrive o a la nube da una copia fuera del computador.
 
+## Cotizaciones de tarifa (para el estudio interno)
+Cada vez que se calcula una tarifa en el cotizador (paletero, conductor o Central) queda un registro en la tabla `COTIZACIONES`. No hay pantalla ni acceso web: lo consulta quien administra la base de datos.
+```powershell
+.\venv\Scripts\python.exe manage.py reporte_cotizaciones                                   # resumen de los últimos 30 días
+.\venv\Scripts\python.exe manage.py reporte_cotizaciones --desde 2026-12-01 --hasta 2026-12-31
+.\venv\Scripts\python.exe manage.py reporte_cotizaciones --csv cotizaciones.csv             # una fila por cotización, para abrir con Excel
+```
+Muestra totales y promedios, y las cifras por día, rol, origen y conductor (cotizado y reservas completadas); los días y horas son de Chile. Son **estimaciones del taxímetro**, no cobros reales: una cotización no siempre termina en un viaje. En un equipo nuevo, `preparar_bd.py` crea la tabla; en una base que ya existía: `psql -U postgres -d taxiasiste_dev -f scripts/migrar_cotizaciones_postgres.sql`.
+
 ## La app móvil sin depender de la red Wi‑Fi
 El script usa `adb reverse tcp:8000 tcp:8000` y compila la app con `EXPO_PUBLIC_API_BASE_URL=http://localhost:8000`. Así la app (en el emulador o en un teléfono conectado por cable) llega al backend del computador aunque cambie la red (por ejemplo, la del instituto). La primera compilación de la app tarda varios minutos.
 
