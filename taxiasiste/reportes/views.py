@@ -1,8 +1,5 @@
-from datetime import date
-
-from django.http import HttpResponse
 from django.utils import timezone
-from rest_framework.decorators import api_view, permission_classes
+from rest_framework.decorators import api_view
 from rest_framework.response import Response
 from rest_framework.viewsets import ReadOnlyModelViewSet
 
@@ -12,7 +9,6 @@ from taxiasiste.solicitudes.models import Solicitud
 
 from taxiasiste.usuarios.permissions import EsAdministrador
 
-from . import cotizaciones as cotizaciones_logic
 from .models import HistorialEvento
 from .serializers import HistorialEventoSerializer
 
@@ -353,34 +349,3 @@ def cuotas_vencidas(request):
         for c in cuotas
     ]
     return Response(data)
-
-
-def _fecha_param(request, nombre):
-    texto = request.query_params.get(nombre, '').strip()
-    if not texto:
-        return None
-    try:
-        return date.fromisoformat(texto)
-    except ValueError:
-        raise ValueError(f'"{nombre}" debe tener el formato AAAA-MM-DD.')
-
-
-@api_view(['GET'])
-@permission_classes([EsAdministrador])
-def cotizaciones(request):
-    """
-    Analisis de las cotizaciones de tarifa (solo Administrador). ?desde= y ?hasta= (AAAA-MM-DD,
-    ambos dias incluidos; por defecto los ultimos 30 dias). Con ?formato=csv devuelve una fila por
-    cotizacion, para abrir en Excel.
-    """
-    try:
-        desde, hasta = _fecha_param(request, 'desde'), _fecha_param(request, 'hasta')
-    except ValueError as err:
-        return Response({'detail': str(err)}, status=400)
-    if desde and hasta and desde > hasta:
-        return Response({'detail': '"desde" no puede ser posterior a "hasta".'}, status=400)
-    if request.query_params.get('formato') == 'csv':
-        respuesta = HttpResponse(cotizaciones_logic.detalle_csv(desde, hasta), content_type='text/csv; charset=utf-8')
-        respuesta['Content-Disposition'] = 'attachment; filename="cotizaciones.csv"'
-        return respuesta
-    return Response(cotizaciones_logic.resumen(desde, hasta))

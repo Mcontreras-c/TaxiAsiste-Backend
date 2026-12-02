@@ -44,46 +44,43 @@ class HistorialEvento(models.Model):
 
 class Cotizacion(models.Model):
     """
-    Un calculo del cotizador de tarifas. Guarda la ruta recomendada (la primera que devuelve
-    Google) con su rango de tarifa, para poder analizar despues cuanto se cotiza y por quien.
-    Es una ESTIMACION del taximetro, no un cobro real.
+    Valor estimado de una carrera que un movil tomo por la aplicacion (agendada o del dia).
+    Una fila por carrera y movil: nace al tomarla/asignarla y pasa a COMPLETADA o ANULADA.
+    Las consultas del cotizador (por ejemplo, las del paletero a la salida del hospital) NO se
+    guardan. La tarifa es una ESTIMACION del taximetro, no el cobro real.
     """
+    TIPOS = ('AGENDADA', 'DEL_DIA')
+    ESTADOS = ('ASIGNADA', 'COMPLETADA', 'ANULADA')
+
     id_cotizacion = models.FloatField(primary_key=True)
-    usuario = models.ForeignKey(
-        'usuarios.Usuario', models.DO_NOTHING, db_column='id_usuario',
+    tipo = models.CharField(max_length=8, db_comment='AGENDADA (reserva) | DEL_DIA (solicitud)')
+    solicitud = models.ForeignKey(
+        'solicitudes.Solicitud', models.DO_NOTHING, db_column='id_solicitud',
         blank=True, null=True, related_name='cotizaciones',
     )
-    movil = models.ForeignKey(
-        'moviles.Movil', models.DO_NOTHING, db_column='id_movil',
+    reserva = models.ForeignKey(
+        'solicitudes.Reserva', models.DO_NOTHING, db_column='id_reserva',
         blank=True, null=True, related_name='cotizaciones',
-        db_comment='Movil del conductor que cotizo; NULL si cotizo el paletero, Central u otro rol',
     )
-    origen_tipo = models.CharField(max_length=10, db_comment='HOSPITAL | GPS | TEXTO')
-    origen = models.CharField(max_length=200, blank=True, null=True)
-    origen_lat = models.DecimalField(max_digits=10, decimal_places=6, blank=True, null=True)
-    origen_lng = models.DecimalField(max_digits=10, decimal_places=6, blank=True, null=True)
+    folio = models.CharField(max_length=20)
+    movil = models.ForeignKey('moviles.Movil', models.DO_NOTHING, db_column='id_movil', related_name='cotizaciones')
+    origen = models.CharField(max_length=200)
     destino = models.CharField(max_length=200)
-    destino_lat = models.DecimalField(max_digits=10, decimal_places=6, blank=True, null=True)
-    destino_lng = models.DecimalField(max_digits=10, decimal_places=6, blank=True, null=True)
-    cantidad_rutas = models.SmallIntegerField()
-    distancia_m = models.IntegerField()
-    duracion_s = models.IntegerField()
-    tarifa_minima = models.IntegerField()
-    tarifa_maxima = models.IntegerField()
-    fecha_hora = models.DateTimeField()
+    distancia_m = models.IntegerField(blank=True, null=True)
+    duracion_s = models.IntegerField(blank=True, null=True)
+    tarifa_estimada = models.IntegerField(blank=True, null=True)
+    estado = models.CharField(max_length=12, default='ASIGNADA', db_comment='ASIGNADA | COMPLETADA | ANULADA')
+    fecha_asignacion = models.DateTimeField()
+    fecha_termino = models.DateTimeField(blank=True, null=True)
 
     class Meta:
         managed = False
         db_table = 'COTIZACIONES'
-        db_table_comment = 'Cada calculo del cotizador de tarifas (ruta recomendada); estimacion, no cobro real'
+        db_table_comment = 'Valor estimado de cada carrera tomada por un movil en la aplicacion; estimacion, no cobro real'
 
     def save(self, *args, **kwargs):
         if not self.id_cotizacion:
             self.id_cotizacion = nextval('seq_cotizaciones')
-        if not self.fecha_hora:
-            self.fecha_hora = timezone.now()
+        if not self.fecha_asignacion:
+            self.fecha_asignacion = timezone.now()
         super().save(*args, **kwargs)
-
-    @property
-    def tarifa_media(self):
-        return (self.tarifa_minima + self.tarifa_maxima) / 2

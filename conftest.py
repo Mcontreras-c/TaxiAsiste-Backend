@@ -19,6 +19,15 @@ def limpiar_cache():
     cache.clear()
 
 
+@pytest.fixture(autouse=True)
+def sin_estimaciones_externas(monkeypatch):
+    """Al tomar una carrera se estima su tarifa con Google: en las pruebas se desactiva por defecto."""
+    from taxiasiste.reportes import cotizaciones
+    real = cotizaciones.estimar_ruta_solicitud
+    monkeypatch.setattr(cotizaciones, 'estimar_ruta_solicitud', lambda solicitud: None)
+    return real
+
+
 @pytest.fixture
 def api_client():
     from rest_framework.test import APIClient

@@ -486,11 +486,6 @@ def cotizar_tarifa(request):
     origen['direccion'] = origen['direccion'] or primer_leg.get('start_address')
     destino['direccion'] = destino['direccion'] or primer_leg.get('end_address')
 
-    # Cada calculo queda guardado (ruta recomendada) para el analisis interno de tarifas.
-    from taxiasiste.reportes.cotizaciones import registrar_cotizacion
-    tipo_origen = 'GPS' if (o_lat is not None and o_lng is not None) else ('TEXTO' if origen_texto else 'HOSPITAL')
-    registrar_cotizacion(request, tipo_origen, origen, destino, rutas)
-
     return Response({
         'origen': origen,
         'destino': destino,
