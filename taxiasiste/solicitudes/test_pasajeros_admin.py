@@ -53,14 +53,53 @@ def test_central_puede_listar_y_editar_pero_no_administrar(autenticar, central, 
 
 # ------------------------------------------------------------------- edicion
 
-def test_editar_al_pasajero_queda_en_el_historial(autenticar, central, cliente):
-    resp = autenticar(central).patch(f'/api/pasajeros/{int(cliente.pk)}/',
-                                     {'nombre': 'Rosa María', 'telefono': '900000000'}, format='json')
+def test_editar_al_pasajero_queda_en_el_historial(autenticar, admin, cliente):
+    resp = autenticar(admin).patch(f'/api/pasajeros/{int(cliente.pk)}/',
+                                   {'nombre': 'Rosa María', 'telefono': '900000000'}, format='json')
     assert resp.status_code == 200
     cliente.refresh_from_db()
     assert (cliente.nombre, cliente.telefono) == ('Rosa María', '900000000')
     ev = _eventos(cliente, 'EDITADO').get()
     assert 'nombre' in ev.detalle and 'telefono' in ev.detalle
+
+
+def test_central_cambia_telefono_y_domicilio(autenticar, central, cliente):
+    resp = autenticar(central).patch(f'/api/pasajeros/{int(cliente.pk)}/',
+                                     {'telefono': '900000000', 'direccion_frecuente': 'Calle Dos 20'}, format='json')
+    assert resp.status_code == 200
+    cliente.refresh_from_db()
+    assert (cliente.telefono, cliente.direccion_frecuente) == ('900000000', 'Calle Dos 20')
+
+
+@pytest.mark.parametrize('campo, valor', [
+    ('nombre', 'Otra'), ('apellido', 'Persona'), ('rut', '99999999-9'), ('activo', 0),
+    ('fecha_registro', datetime.date(2020, 1, 1)),
+])
+def test_central_solo_puede_cambiar_telefono_y_domicilio(autenticar, central, cliente, campo, valor):
+    original = getattr(cliente, campo)
+    resp = autenticar(central).patch(f'/api/pasajeros/{int(cliente.pk)}/',
+                                     {campo: valor, 'telefono': '900000000'}, format='json')
+    assert resp.status_code == 403
+    assert 'administrador' in resp.data['detail']
+    cliente.refresh_from_db()
+    # No se guarda nada, tampoco el telefono que venia en la misma peticion.
+    assert (getattr(cliente, campo), cliente.telefono) == (original, '956781234')
+
+
+def test_el_administrador_edita_la_ficha_completa(autenticar, admin, cliente):
+    resp = autenticar(admin).patch(f'/api/pasajeros/{int(cliente.pk)}/', {
+        'nombre': 'Ana', 'apellido': 'Rojas', 'telefono': '900000000', 'direccion_frecuente': 'Calle Dos 20',
+    }, format='json')
+    assert resp.status_code == 200
+    cliente.refresh_from_db()
+    assert (cliente.nombre, cliente.apellido, cliente.telefono, cliente.direccion_frecuente) == (
+        'Ana', 'Rojas', '900000000', 'Calle Dos 20')
+
+
+def test_central_puede_reenviar_el_nombre_sin_cambiarlo(autenticar, central, cliente):
+    resp = autenticar(central).patch(f'/api/pasajeros/{int(cliente.pk)}/',
+                                     {'nombre': 'Rosa', 'apellido': 'Fuentes', 'telefono': '900000000'}, format='json')
+    assert resp.status_code == 200
 
 
 # ------------------------------------------------------------ administracion

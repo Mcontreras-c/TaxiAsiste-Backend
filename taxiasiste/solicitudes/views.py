@@ -3,7 +3,7 @@ from django.db.models import Count, Q
 from django.shortcuts import get_object_or_404
 from rest_framework import status
 from rest_framework.decorators import action
-from rest_framework.exceptions import ValidationError
+from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.viewsets import ModelViewSet
@@ -33,6 +33,9 @@ ESTADOS_RESERVA_VIGENTE = ('PROGRAMADA', 'ASIGNADA', 'EN_CAMINO')
 # Acciones que solo puede hacer un Administrador; el resto de la gestion de pasajeros
 # la comparten Administrador y Central. Un conductor o un tesorero no tocan a los pasajeros.
 ACCIONES_SOLO_ADMIN = {'destroy', 'administracion', 'bloquear', 'dar_de_baja', 'reactivar', 'levantar_bloqueo'}
+# Lo unico que puede corregir quien no es Administrador (Central, al registrar una solicitud). El
+# resto de la ficha (nombre, apellido, RUT, estado) solo lo cambia el Administrador en Clientes.
+CAMPOS_EDITABLES_SIN_SER_ADMIN = {'telefono', 'direccion_frecuente'}
 
 
 class PasajeroViewSet(AuditaEdicion, ModelViewSet):
@@ -44,6 +47,18 @@ class PasajeroViewSet(AuditaEdicion, ModelViewSet):
     def get_permissions(self):
         clase = EsAdministrador if self.action in ACCIONES_SOLO_ADMIN else EsAdminOCentral
         return [IsAuthenticated(), clase()]
+
+    def perform_update(self, serializer):
+        if not EsAdministrador().has_permission(self.request, self):
+            # Reenviar el mismo valor no es un cambio; solo se rechaza si intenta modificarlo.
+            cambia = any(
+                campo not in CAMPOS_EDITABLES_SIN_SER_ADMIN and valor != getattr(serializer.instance, campo)
+                for campo, valor in serializer.validated_data.items()
+            )
+            if cambia:
+                raise PermissionDenied({'detail': 'Solo puedes cambiar el teléfono y el domicilio. El resto de los '
+                                                  'datos del cliente los cambia el administrador (sección Clientes).'})
+        super().perform_update(serializer)
 
     @staticmethod
     def _detalle(p):
