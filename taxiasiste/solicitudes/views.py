@@ -1,14 +1,18 @@
 from django.utils import timezone
+from django.db.models import Count, Q
+from django.shortcuts import get_object_or_404
 from rest_framework import status
 from rest_framework.decorators import action
 from rest_framework.exceptions import ValidationError
+from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.viewsets import ModelViewSet
 
-from taxiasiste.reportes.auditoria import registrar
+from taxiasiste.reportes.auditoria import AuditaEdicion, registrar
+from taxiasiste.usuarios.permissions import EsAdminOCentral, EsAdministrador
 from taxiasiste.views import calcular_ruta, geocodificar_direccion
 
-from .models import Pasajero, Solicitud
+from .models import Pasajero, Reserva, Solicitud
 from .serializers import (
     PasajeroSerializer,
     SolicitudListSerializer,
@@ -24,9 +28,105 @@ TRANSICIONES_VALIDAS = {
 }
 
 
-class PasajeroViewSet(ModelViewSet):
+ESTADOS_SOLICITUD_VIGENTE = ('PENDIENTE', 'ASIGNADO', 'EN_CURSO')
+ESTADOS_RESERVA_VIGENTE = ('PROGRAMADA', 'ASIGNADA', 'EN_CAMINO')
+# Acciones que solo puede hacer un Administrador; el resto de la gestion de pasajeros
+# la comparten Administrador y Central. Un conductor o un tesorero no tocan a los pasajeros.
+ACCIONES_SOLO_ADMIN = {'destroy', 'administracion', 'bloquear', 'dar_de_baja', 'reactivar', 'levantar_bloqueo'}
+
+
+class PasajeroViewSet(AuditaEdicion, ModelViewSet):
     queryset = Pasajero.objects.filter(activo=1).order_by('apellido', 'nombre')
     serializer_class = PasajeroSerializer
+    auditoria_tipo = 'PASAJERO'
+    auditoria_campos = ('nombre', 'apellido', 'telefono', 'direccion_frecuente')
+
+    def get_permissions(self):
+        clase = EsAdministrador if self.action in ACCIONES_SOLO_ADMIN else EsAdminOCentral
+        return [IsAuthenticated(), clase()]
+
+    @staticmethod
+    def _detalle(p):
+        return f'{p.nombre} {p.apellido} ({p.rut})'
+
+    def _hay_viajes_vigentes(self, pasajero):
+        return (Solicitud.objects.filter(pasajero=pasajero, estado__in=ESTADOS_SOLICITUD_VIGENTE).exists()
+                or Reserva.objects.filter(pasajero=pasajero, estado__in=ESTADOS_RESERVA_VIGENTE).exists())
+
+    def _dar_de_baja(self, request, pasajero):
+        """Baja logica: el cliente no se borra (conserva su historial), solo deja de aparecer."""
+        if self._hay_viajes_vigentes(pasajero):
+            return Response(
+                {'detail': 'El cliente tiene solicitudes o reservas vigentes: cancélalas antes de darlo de baja.'},
+                status=status.HTTP_409_CONFLICT)
+        pasajero.activo = 0
+        pasajero.save(update_fields=['activo'])
+        registrar(request, 'PASAJERO', pasajero.pk, 'BAJA', anterior=1, nuevo=0, detalle=self._detalle(pasajero))
+        return None
+
+    def destroy(self, request, *args, **kwargs):
+        # DELETE no borra filas: es una baja logica (el historial de viajes sigue apuntando al cliente).
+        pasajero = get_object_or_404(Pasajero, pk=kwargs['pk'])
+        error = self._dar_de_baja(request, pasajero)
+        return error or Response(status=status.HTTP_204_NO_CONTENT)
+
+    @action(detail=False, methods=['get'])
+    def administracion(self, request):
+        """
+        Todos los clientes (tambien los dados de baja) para la pantalla de administracion, con la
+        cantidad de solicitudes y reservas de cada uno. Filtros: ?q= (RUT, nombre, apellido o telefono)
+        y ?estado= activos | bloqueados | baja.
+        """
+        qs = Pasajero.objects.all().order_by('apellido', 'nombre')
+        texto = request.query_params.get('q', '').strip()
+        if texto:
+            qs = qs.filter(Q(rut__icontains=texto) | Q(nombre__icontains=texto)
+                           | Q(apellido__icontains=texto) | Q(telefono__icontains=texto))
+        estado = request.query_params.get('estado', '').strip()
+        if estado == 'activos':
+            qs = qs.filter(activo=1, bloqueado_domicilio=0)
+        elif estado == 'bloqueados':
+            qs = qs.filter(activo=1, bloqueado_domicilio=1)
+        elif estado == 'baja':
+            qs = qs.filter(activo=0)
+        sol = {int(r['pasajero']): r['n'] for r in
+               Solicitud.objects.filter(pasajero__isnull=False).values('pasajero').annotate(n=Count('pk'))}
+        res = {int(r['pasajero']): r['n'] for r in
+               Reserva.objects.filter(pasajero__isnull=False).values('pasajero').annotate(n=Count('pk'))}
+        datos = PasajeroSerializer(qs, many=True).data
+        for d in datos:
+            d['solicitudes'] = sol.get(int(d['id_pasajero']), 0)
+            d['reservas'] = res.get(int(d['id_pasajero']), 0)
+        return Response(datos)
+
+    @action(detail=True, methods=['post'])
+    def bloquear(self, request, pk=None):
+        """Bloquea al cliente para pedir moviles a domicilio (un administrador lo levanta despues)."""
+        pasajero = get_object_or_404(Pasajero, pk=pk)
+        if pasajero.bloqueado_domicilio:
+            return Response(PasajeroSerializer(pasajero).data)
+        motivo = str(request.data.get('motivo') or '').strip()
+        pasajero.bloqueado_domicilio = 1
+        pasajero.save(update_fields=['bloqueado_domicilio'])
+        registrar(request, 'PASAJERO', pasajero.pk, 'BLOQUEADO', anterior=0, nuevo=1,
+                  detalle=self._detalle(pasajero) + (f' · motivo: {motivo}' if motivo else ''))
+        return Response(PasajeroSerializer(pasajero).data)
+
+    @action(detail=True, methods=['post'])
+    def dar_de_baja(self, request, pk=None):
+        pasajero = get_object_or_404(Pasajero, pk=pk)
+        error = self._dar_de_baja(request, pasajero)
+        return error or Response(PasajeroSerializer(pasajero).data)
+
+    @action(detail=True, methods=['post'])
+    def reactivar(self, request, pk=None):
+        pasajero = get_object_or_404(Pasajero, pk=pk)
+        if not pasajero.activo:
+            pasajero.activo = 1
+            pasajero.save(update_fields=['activo'])
+            registrar(request, 'PASAJERO', pasajero.pk, 'REACTIVADO', anterior=0, nuevo=1,
+                      detalle=self._detalle(pasajero))
+        return Response(PasajeroSerializer(pasajero).data)
 
     @action(detail=False, methods=['get'])
     def con_incumplimientos(self, request):
@@ -41,11 +141,7 @@ class PasajeroViewSet(ModelViewSet):
     @action(detail=True, methods=['post'])
     def levantar_bloqueo(self, request, pk=None):
         """Un administrador levanta el bloqueo de un pasajero y reinicia su contador de incumplimientos."""
-        rol = getattr(getattr(request.user, 'rol', None), 'nombre_rol', None)
-        if rol != 'Administrador':
-            return Response({'detail': 'Solo un administrador puede levantar el bloqueo.'},
-                            status=status.HTTP_403_FORBIDDEN)
-        pasajero = self.get_object()
+        pasajero = get_object_or_404(Pasajero, pk=pk)
         registrar(request, 'PASAJERO', pasajero.pk, 'BLOQUEO_LEVANTADO', anterior=pasajero.incumplimientos,
                   nuevo=0, detalle=f'{pasajero.nombre} {pasajero.apellido} ({pasajero.rut})')
         pasajero.incumplimientos = 0

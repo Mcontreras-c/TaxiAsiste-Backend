@@ -7,3 +7,11 @@ class EsAdministrador(BasePermission):
     def has_permission(self, request, view):
         rol = getattr(getattr(request.user, 'rol', None), 'nombre_rol', None)
         return rol == 'Administrador'
+
+
+class EsAdminOCentral(BasePermission):
+    """Administrador o Central (quienes atienden y registran a los pasajeros)."""
+
+    def has_permission(self, request, view):
+        rol = getattr(getattr(request.user, 'rol', None), 'nombre_rol', None)
+        return rol in ('Administrador', 'Central')
