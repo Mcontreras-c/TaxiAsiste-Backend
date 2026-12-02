@@ -8,9 +8,13 @@ convertir a hora local solo al mostrarlas, siempre en **formato 24 h**.
 
 | Regla | Valor | Ajustable en `settings.py` |
 |---|---|---|
+| Horario en que se registran carreras (solicitudes y reservas) | 06:30 a 17:00 | `ATENCION_DESDE` / `ATENCION_HASTA` (también variables de entorno; vacías = sin límite) |
+| Días que se pueden agendar | hoy y mañana | — |
+| Horario de recogidas agendadas | 06:00 a 18:00 | `RESERVA_RECOGIDA_DESDE` / `RESERVA_RECOGIDA_HASTA` |
 | Anticipación mínima al crear | 30 min | `RESERVA_ANTICIPACION_MIN` |
-| Horizonte máximo | 24 h | `RESERVA_HORIZONTE_HORAS` |
-| Máximo de reservas activas por conductor | 3 | `RESERVA_MAX_ACTIVAS` |
+| Máximo de reservas de un conductor para un mismo día | 2 | `RESERVA_MAX_POR_DIA` |
+| El tope se libera si sigue sin conductor faltando | 2 h para la recogida | `RESERVA_LIBERA_TOPE_H` |
+| Duración supuesta de una carrera del día si no se puede calcular | 20 min | `CARRERA_DURACION_SUPUESTA_S` |
 | Margen antes y después de cada reserva | 15 min | `RESERVA_MARGEN_MIN` |
 | Soltar sin consecuencia hasta | 2 h antes | `RESERVA_SOLTAR_SIN_PENALIZACION_H` |
 | "Voy en camino" se habilita desde | 60 min antes de la recogida | `RESERVA_EN_CAMINO_DESDE_MIN` |
@@ -28,6 +32,14 @@ libre_desde        = recogida + duracion + margen     (vuelve a quedar libre)
 ```
 
 Un conductor no puede tener dos reservas cuyas franjas se cruzan. Justo en el límite se permite.
+
+Los horarios son en hora de Chile.
+
+**Carreras del día contra la agenda.** Una solicitud del día ocupa al móvil desde que la toma hasta
+`ahora + 2 × duración (recogida → hospital) + margen`. Si esa franja se cruza con la de una de sus
+reservas, `POST /api/solicitudes/{id}/cambiar_estado/` con `ASIGNADO` responde `409` con el motivo,
+lo haga el conductor o Central. Al revés, tampoco puede tomar una reserva que se cruce con la
+carrera que está haciendo. Fuera del horario de atención, `POST /api/solicitudes/` responde `400`.
 
 ## Estados
 
@@ -79,7 +91,8 @@ pasajero** (`pasajero_nombre` y `pasajero_telefono` vienen `null`). Cada una agr
 
 - `puede_tomar` (bool)
 - `motivo_bloqueo` (texto o `null`), listo para mostrar. Por ejemplo
-  `"Se cruza con tu reserva de las 18:30 (RES-2026-00010)."` o `"Ya tienes 3 reservas activas."`
+  `"Se cruza con tu reserva de las 17:30 (RES-2026-00010)."`, `"Se cruza con la carrera que estás
+  haciendo (SOL-2026-00004)."` o `"Ya tienes 2 reservas para ese día. ..."`
 
 Mostrar las que no se pueden tomar deshabilitadas, con su motivo.
 
@@ -92,7 +105,7 @@ Sin cuerpo. `200` con la reserva (`ASIGNADA`). Errores, todos con `{"detail": ".
 | Código | Cuándo |
 |---|---|
 | `403` | La cuenta no tiene móvil disponible (sin móvil, socio inactivo o móvil bloqueado) |
-| `409` | Otro conductor la tomó, ya pasó la hora máxima de salida, ya tiene 3 activas, o se cruza con otra suya |
+| `409` | Otro conductor la tomó, ya pasó la hora máxima de salida, llegó al tope de ese día, o se cruza con otra reserva suya o con la carrera que está haciendo |
 
 ### `POST /api/reservas/{id}/soltar/`
 Sin cuerpo. `200` con la reserva de vuelta en `PROGRAMADA`, más `"soltada_tarde": true|false`.
@@ -122,7 +135,8 @@ puede). Cierra la reserva como `PASAJERO_AUSENTE`, suma un incumplimiento al pas
 ```
 `pasajero` y `observaciones` son opcionales. El servidor ubica el origen (Google), calcula duración,
 distancia y tarifa estimada con el tráfico previsto para esa hora, y guarda todo. `201` con la
-reserva. Errores `400` (menos de 30 min o más de 24 h), `404` (origen no ubicable), `502` (Google caído).
+reserva. Errores `400` (fuera del horario de atención, menos de 30 min de anticipación, un día distinto
+de hoy o mañana, o recogida fuera de 06:00–18:00), `404` (origen no ubicable), `502` (Google caído).
 
 ### `GET /api/reservas/`
 Vigentes por defecto (`PROGRAMADA`, `ASIGNADA`, `EN_CAMINO`). `?estado=CANCELADA` filtra por uno;

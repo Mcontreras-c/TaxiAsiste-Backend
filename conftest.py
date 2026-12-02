@@ -20,6 +20,13 @@ def limpiar_cache():
 
 
 @pytest.fixture(autouse=True)
+def sin_horarios(settings):
+    """Las pruebas no dependen de la hora del reloj: los horarios se prueban aparte (test_agenda_conductor)."""
+    settings.ATENCION_DESDE = settings.ATENCION_HASTA = ''
+    settings.RESERVA_RECOGIDA_DESDE = settings.RESERVA_RECOGIDA_HASTA = ''
+
+
+@pytest.fixture(autouse=True)
 def sin_estimaciones_externas(monkeypatch):
     """Al tomar una carrera se estima su tarifa con Google: en las pruebas se desactiva por defecto."""
     from taxiasiste.reportes import cotizaciones

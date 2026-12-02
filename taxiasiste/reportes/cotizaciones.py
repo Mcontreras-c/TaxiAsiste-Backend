@@ -44,6 +44,8 @@ def estimar_ruta_solicitud(solicitud):
     """
     from taxiasiste.views import calcular_ruta_a_destino_texto, calcular_tarifa_estimada, geocodificar_direccion
 
+    if getattr(solicitud, 'estimacion', None):  # ya calculada al revisar si el movil alcanzaba
+        return solicitud.estimacion
     lat, lng = solicitud.origen_lat, solicitud.origen_lng
     if lat is None or lng is None:
         lat, lng, _formateada, _error = geocodificar_direccion(solicitud.origen)

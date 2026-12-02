@@ -198,8 +198,19 @@ CORS_ALLOW_HEADERS = (*default_headers, 'x-confirmacion')
 # --- Reservas (viajes programados) ---------------------------------------
 # Todo en un solo lugar para ajustar las reglas sin tocar codigo.
 RESERVA_MARGEN_MIN = 15               # colchon antes y despues de cada reserva
-RESERVA_MAX_ACTIVAS = 3               # reservas activas (ASIGNADA/EN_CAMINO) por conductor
-RESERVA_HORIZONTE_HORAS = 24          # hasta cuantas horas adelante se puede reservar
+# Se agenda para hoy o para manana, con recogidas dentro de este horario (hora de Chile).
+RESERVA_RECOGIDA_DESDE = '06:00'
+RESERVA_RECOGIDA_HASTA = '18:00'
+# Reparto parejo: tope de reservas de un conductor para un mismo dia. El tope se libera cuando
+# faltan RESERVA_LIBERA_TOPE_H horas y la reserva sigue sin conductor, para no dejar botado al pasajero.
+RESERVA_MAX_POR_DIA = 2
+RESERVA_LIBERA_TOPE_H = 2
+# Horario en que se atiende el registro de carreras (solicitudes y reservas), hora de Chile.
+# Se puede cambiar por variable de entorno; dejarlas vacias quita la restriccion.
+ATENCION_DESDE = config('ATENCION_DESDE', default='06:30')
+ATENCION_HASTA = config('ATENCION_HASTA', default='17:00')
+# Duracion supuesta (recogida -> hospital) cuando no se puede calcular la de una carrera del dia.
+CARRERA_DURACION_SUPUESTA_S = 20 * 60
 RESERVA_ANTICIPACION_MIN = 30         # minimo de anticipacion al crear una reserva
 RESERVA_SOLTAR_SIN_PENALIZACION_H = 2 # soltar con menos de esto = "soltada tarde" (incumplimiento)
 RESERVA_EN_CAMINO_DESDE_MIN = 60           # "Voy en camino" se habilita desde 60 min antes de la recogida

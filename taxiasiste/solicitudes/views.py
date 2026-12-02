@@ -1,5 +1,6 @@
-from django.utils import timezone
+from django.db import transaction
 from django.db.models import Count, Q
+from django.utils import timezone
 from django.shortcuts import get_object_or_404
 from rest_framework import status
 from rest_framework.decorators import action
@@ -9,9 +10,11 @@ from rest_framework.response import Response
 from rest_framework.viewsets import ModelViewSet
 
 from taxiasiste.reportes.auditoria import AuditaEdicion, registrar
+from taxiasiste.moviles.models import Movil
 from taxiasiste.usuarios.permissions import EsAdminOCentral, EsAdministrador
 from taxiasiste.views import calcular_ruta, geocodificar_direccion
 
+from . import agenda_conductor, reservas_logic
 from .models import Pasajero, Reserva, Solicitud
 from .serializers import (
     PasajeroSerializer,
@@ -197,7 +200,12 @@ class SolicitudViewSet(ModelViewSet):
         creacion aunque Google falle o no encuentre la direccion (queda con
         origen_lat/lng null, y pendientes_con_distancia simplemente no puede
         calcularle distancia/ETA a esa solicitud puntual).
+
+        Solo se registra dentro del horario de atencion (settings.ATENCION_*).
         """
+        error = reservas_logic.error_atencion(timezone.now())
+        if error:
+            raise ValidationError({'detail': error})
         pasajero = serializer.validated_data.get('pasajero')
         if pasajero and pasajero.bloqueado_domicilio and serializer.validated_data.get('canal_entrada') != 'PRESENCIAL':
             from .views_reservas import MENSAJE_PASAJERO_BLOQUEADO
@@ -261,6 +269,44 @@ class SolicitudViewSet(ModelViewSet):
         qs = self.queryset.filter(estado__in=['ASIGNADO', 'EN_CURSO'])
         return Response(SolicitudListSerializer(qs, many=True).data)
 
+    def _asignar_si_alcanza(self, request, solicitud, movil_id, campos):
+        """
+        Asigna la carrera del dia al movil solo si le alcanza el tiempo antes de su proxima
+        reserva (ir a buscar, volver al hospital y el margen). Vale igual si la toma el
+        conductor o la asigna Central. Devuelve un Response de error, o None si quedo asignada.
+        """
+        try:
+            movil = Movil.objects.filter(pk=movil_id).first()
+        except (TypeError, ValueError):
+            movil = None
+        if movil is None:
+            return Response({'detail': 'El móvil indicado no existe.'}, status=status.HTTP_400_BAD_REQUEST)
+        # la duracion se calcula antes de bloquear el movil: puede llamar a Google
+        duracion = agenda_conductor.duracion_carrera_s(solicitud) if agenda_conductor.reservas_activas(movil) else None
+
+        with transaction.atomic():
+            # mismo bloqueo que usa "tomar reserva": las dos cosas no se pueden cruzar a la vez
+            movil = Movil.objects.select_for_update().get(pk=movil.pk)
+            activas = agenda_conductor.reservas_activas(movil)
+            if activas:
+                duracion = duracion or agenda_conductor.duracion_carrera_s(solicitud)
+                choque = agenda_conductor.reserva_que_choca(activas, duracion)
+                if choque:
+                    rol = getattr(getattr(request.user, 'rol', None), 'nombre_rol', None)
+                    return Response(
+                        {'detail': agenda_conductor.mensaje_choque(choque, duracion, movil, rol == 'Conductor')},
+                        status=status.HTTP_409_CONFLICT,
+                    )
+            solicitud.movil = movil
+            # El conductor tomo la solicitud y va en camino a buscar al pasajero -> el mapa de
+            # Central ya debe dejar de mostrarlo DISPONIBLE (verde) aunque el viaje todavia no
+            # arranco. Solo si estaba DISPONIBLE: no pisa un BLOQUEADO/INACTIVO puesto a mano.
+            if movil.estado_operativo == 'DISPONIBLE':
+                movil.estado_operativo = 'EN_SERVICIO'
+                movil.save(update_fields=['estado_operativo'])
+            solicitud.save(update_fields=campos)
+        return None
+
     @action(detail=True, methods=['post'])
     def cambiar_estado(self, request, pk=None):
         """Transición de estado validada según el flujo del negocio."""
@@ -290,16 +336,14 @@ class SolicitudViewSet(ModelViewSet):
                     {'detail': 'Se requiere movil para asignar.'},
                     status=status.HTTP_400_BAD_REQUEST,
                 )
-            solicitud.movil_id = movil_id
             solicitud.fecha_asignacion = ahora
-            update_fields += ['movil_id', 'fecha_asignacion']
-            # El conductor tomo la solicitud y va en camino a buscar al
-            # pasajero -> el mapa de Central ya debe dejar de mostrarlo
-            # DISPONIBLE (verde) aunque el viaje todavia no arranco. Solo si
-            # estaba DISPONIBLE: no pisa un BLOQUEADO/INACTIVO puesto a mano.
-            if solicitud.movil and solicitud.movil.estado_operativo == 'DISPONIBLE':
-                solicitud.movil.estado_operativo = 'EN_SERVICIO'
-                solicitud.movil.save(update_fields=['estado_operativo'])
+            observacion = request.data.get('observacion')
+            if observacion:
+                solicitud.observaciones = observacion
+                update_fields.append('observaciones')
+            error = self._asignar_si_alcanza(
+                request, solicitud, movil_id, update_fields + ['movil', 'fecha_asignacion'])
+            return error or Response(SolicitudSerializer(solicitud).data)
 
         if nuevo_estado == 'EN_CURSO':
             solicitud.fecha_inicio = ahora

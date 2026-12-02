@@ -15,7 +15,7 @@ from rest_framework import mixins
 from taxiasiste.moviles.models import Movil
 from taxiasiste.views import DIRECTIONS_URL, _resolver_punto, calcular_tarifa_estimada
 
-from . import reservas_logic
+from . import agenda_conductor, reservas_logic
 from .models import DESTINO_UNICO, Pasajero, Reserva, ReservaEvento
 from .serializers_reservas import ReservaCrearSerializer, ReservaSerializer
 
@@ -160,18 +160,18 @@ class ReservaViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, GenericVi
         recogida = datos['fecha_hora_recogida']
         ahora = timezone.now()
 
+        error = reservas_logic.error_atencion(ahora)
+        if error:
+            return Response({'detail': error}, status=status.HTTP_400_BAD_REQUEST)
         anticipacion = timedelta(minutes=settings.RESERVA_ANTICIPACION_MIN)
-        horizonte = timedelta(hours=settings.RESERVA_HORIZONTE_HORAS)
         if recogida < ahora + anticipacion:
             return Response(
                 {'detail': f'La reserva debe hacerse con al menos {settings.RESERVA_ANTICIPACION_MIN} minutos de anticipación.'},
                 status=status.HTTP_400_BAD_REQUEST,
             )
-        if recogida > ahora + horizonte:
-            return Response(
-                {'detail': f'Solo se puede reservar hasta {settings.RESERVA_HORIZONTE_HORAS} horas hacia adelante.'},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
+        error = reservas_logic.error_recogida(recogida, ahora)
+        if error:
+            return Response({'detail': error}, status=status.HTTP_400_BAD_REQUEST)
 
         pasajero = None
         if datos.get('pasajero') is not None:
@@ -237,8 +237,8 @@ class ReservaViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, GenericVi
     def disponibles(self, request):
         """
         Reservas sin conductor que aun no pasaron su hora maxima de salida. Cada
-        una trae `puede_tomar` y, si no puede, `motivo_bloqueo` (el margen con
-        otra reserva suya, o el tope de reservas activas).
+        una trae `puede_tomar` y, si no puede, `motivo_bloqueo` (se cruza con otra
+        reserva suya o con la carrera que esta haciendo, o llego al tope de ese dia).
         """
         movil = _movil_del_conductor(request.user)
         ahora = timezone.now()
@@ -247,6 +247,8 @@ class ReservaViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, GenericVi
             if reservas_logic.hora_maxima_salida(r.fecha_hora_recogida, r.duracion_estimada_s) > ahora
         ]
         activas = list(self._activas_de(movil)) if movil else []
+        abiertas = agenda_conductor.carreras_abiertas(movil, ahora) if movil and candidatas else []
+        ocupadas = agenda_conductor.recogidas_que_cuentan(movil, ahora) if movil else []
 
         resultado = []
         for r in candidatas:
@@ -254,13 +256,16 @@ class ReservaViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, GenericVi
             motivo = None
             if movil is None:
                 motivo = 'Tu cuenta no tiene un móvil disponible para tomar reservas.'
-            elif len(activas) >= settings.RESERVA_MAX_ACTIVAS:
-                motivo = f'Ya tienes {settings.RESERVA_MAX_ACTIVAS} reservas activas.'
             else:
                 choque = _choque_con(r, activas)
+                carrera = agenda_conductor.carrera_que_choca(r, abiertas)
                 if choque:
                     motivo = (f'Se cruza con tu reserva de las {_hora_local(choque.fecha_hora_recogida)} '
                               f'({choque.folio}).')
+                elif carrera:
+                    motivo = f'Se cruza con la carrera que estás haciendo ({carrera.folio}).'
+                elif reservas_logic.tope_del_dia_alcanzado(r.fecha_hora_recogida, ocupadas, ahora):
+                    motivo = agenda_conductor.mensaje_tope()
             item['puede_tomar'] = motivo is None
             item['motivo_bloqueo'] = motivo
             resultado.append(item)
@@ -296,9 +301,6 @@ class ReservaViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, GenericVi
                                 status=status.HTTP_409_CONFLICT)
 
             activas = list(self._activas_de(movil))
-            if len(activas) >= settings.RESERVA_MAX_ACTIVAS:
-                return Response({'detail': f'Ya tienes {settings.RESERVA_MAX_ACTIVAS} reservas activas.'},
-                                status=status.HTTP_409_CONFLICT)
             choque = _choque_con(reserva, activas)
             if choque:
                 return Response(
@@ -306,6 +308,16 @@ class ReservaViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, GenericVi
                                 f'({choque.folio}). Deja {settings.RESERVA_MARGEN_MIN} minutos de margen entre viajes.')},
                     status=status.HTTP_409_CONFLICT,
                 )
+            carrera = agenda_conductor.carrera_que_choca(reserva, agenda_conductor.carreras_abiertas(movil, ahora))
+            if carrera:
+                return Response(
+                    {'detail': (f'Se cruza con la carrera que estás haciendo ({carrera.folio}). '
+                                'Termínala antes o elige una reserva más tarde.')},
+                    status=status.HTTP_409_CONFLICT,
+                )
+            if reservas_logic.tope_del_dia_alcanzado(
+                    reserva.fecha_hora_recogida, agenda_conductor.recogidas_que_cuentan(movil, ahora), ahora):
+                return Response({'detail': agenda_conductor.mensaje_tope()}, status=status.HTTP_409_CONFLICT)
 
             reserva.estado = 'ASIGNADA'
             reserva.movil = movil

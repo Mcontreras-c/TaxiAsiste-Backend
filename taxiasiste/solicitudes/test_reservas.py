@@ -133,12 +133,12 @@ def test_no_se_puede_reservar_con_menos_de_30_minutos(autenticar, crear_usuario,
 
 
 @pytest.mark.django_db
-def test_no_se_puede_reservar_a_mas_de_24_horas(autenticar, crear_usuario, monkeypatch):
+def test_no_se_puede_reservar_para_pasado_manana(autenticar, crear_usuario, monkeypatch):
     monkeypatch.setattr('taxiasiste.views.requests.get', _google_ok())
     resp = autenticar(crear_usuario('cen_res3', rol_nombre='Central')).post(
-        '/api/reservas/', {'origen': 'Av. Falsa 123', 'fecha_hora_recogida': _t(25 * 60).isoformat()})
+        '/api/reservas/', {'origen': 'Av. Falsa 123', 'fecha_hora_recogida': _t(49 * 60).isoformat()})
     assert resp.status_code == 400
-    assert '24 horas' in resp.data['detail']
+    assert 'hoy o para mañana' in resp.data['detail']
 
 
 @pytest.mark.django_db
@@ -262,20 +262,6 @@ def test_puede_tomar_dos_reservas_con_el_margen_justo(autenticar, conductor, cre
     cliente = autenticar(usuario)
     assert cliente.post(f'/api/reservas/{a.pk}/tomar/').status_code == 200
     assert cliente.post(f'/api/reservas/{b.pk}/tomar/').status_code == 200
-
-
-@pytest.mark.django_db
-def test_maximo_tres_reservas_activas(autenticar, conductor, crear_reserva):
-    reservas = [crear_reserva(180 + i * 120) for i in range(4)]  # bien separadas
-    usuario, _ = conductor('cond_tope', 'RSV009', '99999999-9')
-    cliente = autenticar(usuario)
-    for r in reservas[:3]:
-        assert cliente.post(f'/api/reservas/{r.pk}/tomar/').status_code == 200
-
-    resp = cliente.post(f'/api/reservas/{reservas[3].pk}/tomar/')
-
-    assert resp.status_code == 409
-    assert '3 reservas' in resp.data['detail']
 
 
 @pytest.mark.django_db
