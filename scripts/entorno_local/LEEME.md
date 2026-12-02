@@ -36,6 +36,13 @@ cd C:\TaxiAsisteAPP\TaxiAsiste-Backend
 - Panel web: <http://localhost:5173> · API: <http://localhost:8000/api/> · Documentación: <http://localhost:8000/api/docs/>
 - Usuarios de demostración (datos de semilla; clave = `<usuario>123`): `admin`, `central`, `tesorero`, `conductor`, `paletero`.
 
+## Horario de atención (para pruebas o demostraciones fuera de hora)
+Las solicitudes y reservas solo se registran de **06:30 a 17:00**. Para mostrar el sistema fuera de ese horario, levántalo desde la carpeta del backend con la restricción abierta (vale solo para esa vez; si el backend ya estaba encendido, deténlo antes):
+```powershell
+$env:ATENCION_DESDE='00:00'; $env:ATENCION_HASTA='23:59'; .\scripts\entorno_local\levantar_local.ps1
+```
+Las reservas siguen siendo para hoy o mañana, con recogidas de 06:00 a 18:00.
+
 ## Respaldo de la base de datos
 ```powershell
 .\venv\Scripts\python.exe scripts\entorno_local\respaldo_local.py            # respalda la base y los documentos en C:\TaxiAsisteAPP\respaldos
