@@ -25,7 +25,7 @@ copy .env.example .env
 psql -U postgres -h localhost -c "CREATE DATABASE taxiasiste_dev;"
 
 # 4. Esquema de negocio: primero el base y luego los migrar_* (todos idempotentes)
-foreach ($f in "create_business_schema_postgres","migrar_usuarios_nombre_apellido_postgres","migrar_usuarios_telefono_postgres","migrar_solicitudes_origen_latlng_postgres","migrar_reservas_postgres","migrar_fila_inactividad_llamado_postgres") {
+foreach ($f in "create_business_schema_postgres","migrar_usuarios_nombre_apellido_postgres","migrar_usuarios_telefono_postgres","migrar_solicitudes_origen_latlng_postgres","migrar_reservas_postgres","migrar_fila_inactividad_llamado_postgres","migrar_cotizaciones_postgres") {
   psql -U postgres -h localhost -d taxiasiste_dev -v ON_ERROR_STOP=1 -f "scripts/$f.sql"
 }
 
@@ -47,7 +47,7 @@ servidor solo escucha en `127.0.0.1` y ni el Frontend en otra red ni la app Mobi
 ```powershell
 # Una sola vez por maquina (PostgreSQL local, usuario postgres):
 psql -U postgres -h localhost -f scripts/setup_test_schema.sql
-foreach ($f in "create_business_schema_postgres","migrar_usuarios_nombre_apellido_postgres","migrar_usuarios_telefono_postgres","migrar_solicitudes_origen_latlng_postgres","migrar_reservas_postgres","migrar_fila_inactividad_llamado_postgres") {
+foreach ($f in "create_business_schema_postgres","migrar_usuarios_nombre_apellido_postgres","migrar_usuarios_telefono_postgres","migrar_solicitudes_origen_latlng_postgres","migrar_reservas_postgres","migrar_fila_inactividad_llamado_postgres","migrar_cotizaciones_postgres") {
   psql -U postgres -h localhost -d taxiasiste_test -v ON_ERROR_STOP=1 -f "scripts/$f.sql"
 }
 $env:DJANGO_SETTINGS_MODULE="taxiasiste.settings_test"; python manage.py migrate

@@ -10,6 +10,7 @@ from .views import (
     resumen_tesorero,
     cerrar_periodo,
     cerrar_semana,
+    cotizaciones,
 )
 
 router = SimpleRouter()
@@ -23,4 +24,5 @@ urlpatterns = router.urls + [
     path('reportes/resumen_tesorero/', resumen_tesorero, name='resumen-tesorero'),
     path('reportes/cerrar_periodo/', cerrar_periodo, name='cerrar-periodo'),
     path('reportes/cerrar_semana/', cerrar_semana, name='cerrar-semana'),
+    path('reportes/cotizaciones/', cotizaciones, name='reporte-cotizaciones'),
 ]

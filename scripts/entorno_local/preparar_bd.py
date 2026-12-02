@@ -21,7 +21,7 @@ SQL = os.path.join(BACK, 'scripts')
 ESQUEMA = 'create_business_schema_postgres'
 MIGRACIONES = ['migrar_usuarios_nombre_apellido_postgres', 'migrar_usuarios_telefono_postgres',
                'migrar_solicitudes_origen_latlng_postgres', 'migrar_reservas_postgres',
-               'migrar_fila_inactividad_llamado_postgres']
+               'migrar_fila_inactividad_llamado_postgres', 'migrar_cotizaciones_postgres']
 SEED = 'seed_datos_prueba_postgres'
 
 env_path = os.path.join(BACK, '.env')

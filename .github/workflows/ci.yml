@@ -62,7 +62,7 @@ jobs:
             migrar_usuarios_telefono_postgres \
             migrar_solicitudes_origen_latlng_postgres \
             migrar_reservas_postgres \
-            migrar_fila_inactividad_llamado_postgres; do
+            migrar_fila_inactividad_llamado_postgres \n            migrar_cotizaciones_postgres; do
             echo "== $f"
             psql -h localhost -U postgres -d taxiasiste_test -v ON_ERROR_STOP=1 -q -f "scripts/$f.sql"
           done
