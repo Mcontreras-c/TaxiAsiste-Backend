@@ -19,6 +19,7 @@ def validar_correo_real(email, excluir_pk=None):
     """Correo con dominio real y que no use otra cuenta (sin distinguir mayusculas)."""
     from .models import Usuario
 
+    email = campos.email(email)
     if not es_correo_real(email):
         raise serializers.ValidationError('Ingresa un correo real: ahí se envían las credenciales.')
     usados = Usuario.objects.filter(email__iexact=email)
@@ -26,7 +27,7 @@ def validar_correo_real(email, excluir_pk=None):
         usados = usados.exclude(pk=excluir_pk)
     if usados.exists():
         raise serializers.ValidationError('Ese correo ya está en uso por otra cuenta.')
-    return email.strip().lower()
+    return email.lower()
 
 
 def normalizar_rut(valor):

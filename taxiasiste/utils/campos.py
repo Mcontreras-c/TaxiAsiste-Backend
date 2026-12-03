@@ -12,7 +12,9 @@ from decimal import Decimal
 from rest_framework import serializers
 
 CONTROL_RE = re.compile(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]')
-PROHIBIDOS_TEXTO = '<>'
+SIGNOS_TEXTO = " \n\r\t.,:()-_°º#/¿?¡!'’$%&+"
+SIGNOS_CLAVE = '!@#$%&*()_-+=.,?:'
+EMAIL_RE = re.compile(r'^[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}$')
 SIGNOS_NOMBRE = " '’.-"
 SIGNOS_DIRECCION = " .,#-°º/'()&:+"
 USERNAME_RE = re.compile(r'^[A-Za-z0-9._-]{3,30}$')
@@ -43,10 +45,10 @@ def _limpio(valor, maximo, multilinea=False):
 
 
 def texto_libre(valor, maximo=500):
-    """Observaciones, motivos y descripciones: cualquier signo salvo < y >."""
+    """Observaciones, motivos y descripciones: letras, numeros y puntuacion de uso comun."""
     valor = _limpio(valor, maximo, multilinea=True)
-    if valor and any(c in PROHIBIDOS_TEXTO for c in valor):
-        _error('No se permiten los signos < ni >.')
+    if valor and not all(c.isalnum() or c in SIGNOS_TEXTO for c in valor):
+        _error('Contiene signos no permitidos.')
     return valor
 
 
@@ -56,6 +58,8 @@ def nombre_persona(valor, maximo=60):
         return None
     if not all(c.isalpha() or c in SIGNOS_NOMBRE for c in valor):
         _error('Usa solo letras.')
+    if not valor[0].isalpha():
+        _error('Debe comenzar con una letra.')
     if sum(c.isalpha() for c in valor) < 2:
         _error('Debe tener al menos 2 letras.')
     return ' '.join(valor.split())
@@ -153,6 +157,13 @@ def username(valor):
     return valor
 
 
+def email(valor):
+    valor = _limpio(valor, 100)
+    if valor is None or not EMAIL_RE.match(valor):
+        _error('Correo inválido.')
+    return valor
+
+
 def password_nueva(valor):
     if not isinstance(valor, str):
         _error('Contraseña inválida.')
@@ -160,7 +171,9 @@ def password_nueva(valor):
         _error(f'La nueva contraseña debe tener al menos {PASSWORD_MIN_LEN} caracteres.')
     if len(valor) > PASSWORD_MAX_LEN:
         _error(f'La contraseña admite hasta {PASSWORD_MAX_LEN} caracteres.')
-    if CONTROL_RE.search(valor) or not re.search(r'[^\W\d_]', valor) or not re.search(r'\d', valor):
+    if not all(c.isalnum() or c in SIGNOS_CLAVE for c in valor):
+        _error('La contraseña admite letras, números y signos como ! @ # $ * . _ - (sin espacios ni comillas).')
+    if not re.search(r'[^\W\d_]', valor) or not re.search(r'\d', valor):
         _error('La contraseña debe tener letras y números.')
     return valor
 

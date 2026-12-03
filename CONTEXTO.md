@@ -469,6 +469,23 @@ CHECK entidad_tipo IN ('SOLICITUD','BLOQUEO','CUOTA','MOVIL',
 - Reglas por campo en `taxiasiste/utils/campos.py`; la web (`src/utils/campos.ts`) y la app las copian.
   RUT se guarda **sin puntos ni guion**; teléfonos como `+569XXXXXXXX`; contraseñas nuevas de 8+ con
   letras y números.
+- Cada campo tiene una lista cerrada: lo demás no se puede escribir ni pegar, y el servidor lo rechaza.
+
+| Campo | Admite |
+|---|---|
+| Usuario | letras sin tilde, números, `. _ -` (3 a 30) |
+| Contraseña | letras, números y `! @ # $ % & * ( ) _ - + = . , ? :` (sin espacios) |
+| Correo | letras sin tilde, números, `. _ % + -` y una `@` |
+| Nombre, apellido | letras, espacio, `' . -`; empieza con letra |
+| Dirección | letras, números, espacio y `. , # - ° º / ' ( ) & : +` |
+| Observaciones, motivos, descripciones, títulos | letras, números y `. , : ( ) - _ ° º # / ¿ ? ¡ ! ' $ % & +` |
+| RUT | números; `K` solo como dígito verificador |
+| Teléfono | 8 dígitos después de `+569` |
+| Patente | `ABCD12` o `AB1234` |
+| Montos y año | solo números |
+
+- Un campo nuevo sin filtro hace fallar `camposFiltrados.test.ts` (web y app).
+- Una contraseña antigua con signos fuera de la lista ya no se puede escribir: hay que restablecerla.
 - Permisos por rol en la API (`usuarios/permissions.py`), igual que el menú del panel.
 - Límites: 5 claves erróneas pausan el ingreso 5 min; topes de peticiones en `.env.example`.
 

@@ -21,6 +21,9 @@ INYECCIONES = ["' OR '1'='1", '1; DROP TABLE "SOCIOS"; --', '<script>alert(1)</s
     (campos.nombre_persona, "María O'Higgins-Núñez", "María O'Higgins-Núñez"),
     (campos.direccion, 'Av. Pajaritos #3000, Depto 4°', 'Av. Pajaritos #3000, Depto 4°'),
     (campos.patente, 'abcd-12', 'ABCD12'),
+    (campos.texto_libre, '¿Llega a las 10:30? (2° piso) - $5.000!', '¿Llega a las 10:30? (2° piso) - $5.000!'),
+    (campos.password_nueva, 'Cl4ve!@#segura', 'Cl4ve!@#segura'),
+    (campos.email, 'persona.1+x@correo.cl', 'persona.1+x@correo.cl'),
     (campos.monto, '5000.00', 5000),
     (campos.monto, Decimal('7500.00'), 7500),
 ])
@@ -46,6 +49,13 @@ def test_valores_validos_se_normalizan(regla, entrada, esperado):
     (campos.monto, '1e9'),
     (campos.monto, True),
     (campos.patente, 'A1'),
+    (campos.texto_libre, 'x; DROP TABLE y'),
+    (campos.texto_libre, 'a = "b"'),
+    (campos.password_nueva, 'Clave 1234'),
+    (campos.password_nueva, "Clave1234'"),
+    (campos.email, "a'b@correo.cl"),
+    (campos.email, 'a@@correo.cl'),
+    (campos.nombre_persona, '-Juan'),
 ])
 def test_valores_invalidos_se_rechazan(regla, entrada):
     with pytest.raises(serializers.ValidationError):
@@ -69,6 +79,17 @@ def test_el_rut_se_guarda_sin_guion_y_no_se_repite_en_otro_formato(autenticar, c
     # Se encuentra escrito de cualquiera de las dos formas.
     for buscado in ('12345678-5', '123456785'):
         assert len(client.get('/api/pasajeros/buscar_rut/', {'rut': buscado}).data) == 1
+
+
+@pytest.mark.django_db
+def test_una_clave_nueva_con_signos_no_permitidos_responde_400(autenticar, crear_usuario):
+    client = autenticar(crear_usuario('cambia', password='Clave1234'))
+
+    resp = client.post('/api/usuarios/cambiar_password/',
+                       {'password_actual': 'Clave1234', 'password_nueva': 'Clave 1234;'}, format='json')
+
+    assert resp.status_code == 400, resp.data
+    assert 'signos' in resp.data['detail']
 
 
 # ── Inyección ────────────────────────────────────────────────────────────────
