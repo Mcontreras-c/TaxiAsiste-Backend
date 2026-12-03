@@ -94,6 +94,23 @@ def enviar_clave_temporal(usuario, clave_temporal):
     return _enviar('Recuperacion de contrasena — TaxiAsiste', cuerpo, usuario.email)
 
 
+def enviar_aviso_bloqueo(usuario, nombre):
+    """
+    Le avisa a la persona que su cuenta quedo bloqueada (en el ingreso solo ve "Credenciales
+    incorrectas", asi que este es el aviso). No incluye el motivo. Devuelve True si se envio.
+    """
+    if not usuario.email:
+        logger.warning('Usuario %s bloqueado sin email -- no se pudo avisar.', usuario.username)
+        return False
+    cuerpo = (
+        f'Hola {nombre},\n\n'
+        'Tu cuenta de TaxiAsiste fue bloqueada.\n\n'
+        'Para conocer el motivo y reactivarla, comunicate con la administracion del sindicato.\n\n'
+        'Saludos,\nTaxiAsiste'
+    )
+    return _enviar('Tu cuenta de TaxiAsiste fue bloqueada', cuerpo, usuario.email)
+
+
 def enviar_aviso_cambio_correo(usuario, correo_anterior, correo_nuevo):
     """
     Aviso al correo ANTERIOR cuando alguien cambia el correo de su cuenta: el

@@ -3,6 +3,9 @@ import decimal
 from django.utils import timezone
 from rest_framework import serializers
 
+from taxiasiste.usuarios.permissions import rol_de
+from taxiasiste.utils import campos
+
 from . import fila_logic
 from .models import FilaBase, Movil, UbicacionActual
 
@@ -33,7 +36,27 @@ class RoundingDecimalField(serializers.DecimalField):
         return super().validate_precision(value)
 
 
-class MovilSerializer(serializers.ModelSerializer):
+ROLES_SIN_DATOS_PERSONALES = ('Conductor', 'Paletero')
+
+
+def _solo_nombre_si_no_es_personal(serializer, socio, datos):
+    """Conductor y Paletero no ven el RUT ni el telefono de otros socios."""
+    request = serializer.context.get('request')
+    if request is None or rol_de(request) not in ROLES_SIN_DATOS_PERSONALES:
+        return datos
+    if socio.usuario_id != request.user.id_usuario:
+        datos['socio_nombre'] = f'{socio.nombre} {socio.apellido}'
+        if 'socio_telefono' in datos:
+            datos['socio_telefono'] = None
+    return datos
+
+
+class MovilSerializer(campos.ReglasCamposMixin, serializers.ModelSerializer):
+    reglas = {'marca': campos.alfanumerico, 'modelo': campos.alfanumerico, 'color': campos.solo_letras}
+    estado_operativo = serializers.ChoiceField(
+        choices=['DISPONIBLE', 'EN_SERVICIO', 'EN_VIAJE', 'BLOQUEADO', 'INACTIVO'], required=False)
+    anio = serializers.IntegerField(
+        required=False, allow_null=True, min_value=1980, max_value=timezone.localdate().year + 1)
     socio_nombre   = serializers.CharField(source='socio.__str__', read_only=True)
     socio_telefono = serializers.CharField(source='socio.telefono', read_only=True)
     lat            = serializers.DecimalField(source='ubicacion_actual.lat', max_digits=10, decimal_places=6, read_only=True, default=None, coerce_to_string=False)
@@ -65,16 +88,26 @@ class MovilSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = ['id_movil']
 
+    def validate_patente(self, valor):
+        if self.instance is not None and valor == self.instance.patente:
+            return valor
+        limpia = campos.patente(valor)
+        otros = Movil.objects.filter(patente=limpia)
+        if self.instance is not None:
+            otros = otros.exclude(pk=self.instance.pk)
+        if otros.exists():
+            raise serializers.ValidationError('Ya existe un vehículo con esa patente.')
+        return limpia
+
     def to_representation(self, instance):
+        data = super().to_representation(instance)
         # ubicacion_actual puede no existir aun (movil sin GPS reportado todavia)
         try:
             instance.ubicacion_actual
         except UbicacionActual.DoesNotExist:
-            data = super().to_representation(instance)
             data['lat'] = None
             data['lng'] = None
-            return data
-        return super().to_representation(instance)
+        return _solo_nombre_si_no_es_personal(self, instance.socio, data)
 
 
 class FilaBaseSerializer(serializers.ModelSerializer):
@@ -107,7 +140,11 @@ class FilaBaseSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = [
             'id_fila', 'posicion', 'fecha_ingreso', 'confirmado_en', 'no_respuestas', 'motivo_salida',
+            'estado', 'fecha_llamado', 'fecha_salida',  # solo cambian con las acciones de la fila
         ]
+
+    def to_representation(self, instance):
+        return _solo_nombre_si_no_es_personal(self, instance.movil.socio, super().to_representation(instance))
 
     def get_confirmado(self, obj):
         return obj.confirmado_en is not None
@@ -129,6 +166,17 @@ class UbicacionActualSerializer(serializers.ModelSerializer):
     lng = RoundingDecimalField(max_digits=10, decimal_places=6)
     heading = RoundingDecimalField(max_digits=5, decimal_places=1, required=False, allow_null=True)
     velocidad_kmh = RoundingDecimalField(max_digits=5, decimal_places=1, required=False, allow_null=True)
+
+    def validate_lat(self, valor):
+        if not -90 <= valor <= 90:
+            raise serializers.ValidationError('Latitud fuera de rango.')
+        return valor
+
+    def validate_lng(self, valor):
+        if not -180 <= valor <= 180:
+            raise serializers.ValidationError('Longitud fuera de rango.')
+        return valor
+
     patente = serializers.CharField(source='movil.patente', read_only=True)
     socio_nombre = serializers.CharField(source='movil.socio.__str__', read_only=True)
 
@@ -152,7 +200,7 @@ class UbicacionActualSerializer(serializers.ModelSerializer):
         request = self.context.get('request')
         usuario = getattr(request, 'user', None)
         rol = getattr(getattr(usuario, 'rol', None), 'nombre_rol', None)
-        if rol == 'Conductor':
+        if rol in ROLES_SIN_DATOS_PERSONALES:
             # Un conductor ve a los demas solo por nombre: ni patente ni RUT
             # (el __str__ del socio incluye el RUT entre parentesis). Su propio
             # movil se entrega completo.

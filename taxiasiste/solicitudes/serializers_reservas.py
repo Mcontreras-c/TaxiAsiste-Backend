@@ -1,6 +1,8 @@
 from django.utils import timezone
 from rest_framework import serializers
 
+from taxiasiste.utils import campos
+
 from . import reservas_logic
 from .models import Reserva
 
@@ -14,10 +16,13 @@ class ReservaCrearSerializer(serializers.Serializer):
     observaciones = serializers.CharField(max_length=500, required=False, allow_blank=True, allow_null=True)
 
     def validate_origen(self, valor):
-        valor = valor.strip()
+        valor = campos.direccion(valor)
         if not valor:
             raise serializers.ValidationError('La dirección de recogida es obligatoria.')
         return valor
+
+    def validate_observaciones(self, valor):
+        return campos.texto_libre(valor)
 
 
 class ReservaSerializer(serializers.ModelSerializer):

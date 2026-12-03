@@ -9,9 +9,6 @@ from taxiasiste.login import LoginView, LogoutView
 from taxiasiste.views import cotizar_tarifa, descarga_app, estimar_tarifa, geocodificar, ping, ruta
 
 urlpatterns = [
-    path('admin/', admin.site.urls),
-    path('api/schema/', SpectacularAPIView.as_view(), name='schema'),
-    path('api/docs/', SpectacularSwaggerView.as_view(url_name='schema'), name='swagger-ui'),
     path('api/login/', LoginView.as_view(), name='login'),
     path('api/logout/', LogoutView.as_view(), name='logout'),
     path('api/token/refresh/', TokenRefreshView.as_view(), name='token_refresh'),
@@ -30,6 +27,12 @@ urlpatterns = [
 ]
 
 if settings.DEBUG:
+    # El panel de Django y la documentacion de la API no se exponen en el servidor.
+    urlpatterns += [
+        path('admin/', admin.site.urls),
+        path('api/schema/', SpectacularAPIView.as_view(), name='schema'),
+        path('api/docs/', SpectacularSwaggerView.as_view(url_name='schema'), name='swagger-ui'),
+    ]
     # En produccion esto lo sirve nginx directo (alias /media/) -- ver
     # project_vps_infra en las notas del servidor cuando se despliegue.
     urlpatterns += static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)

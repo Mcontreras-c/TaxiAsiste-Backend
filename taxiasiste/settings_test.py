@@ -20,3 +20,6 @@ DATABASES['default']['NAME'] = config('POSTGRES_TEST_DB', default='taxiasiste_te
 
 # La suite nunca debe intentar mandar correo real por SMTP.
 EMAIL_BACKEND = 'django.core.mail.backends.locmem.EmailBackend'
+
+# Los correos en segundo plano corren al instante para poder revisarlos.
+TAREAS_EN_LINEA = True

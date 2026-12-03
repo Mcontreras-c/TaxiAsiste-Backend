@@ -8,6 +8,8 @@ from rest_framework.viewsets import ModelViewSet, ReadOnlyModelViewSet
 
 from .confirmacion import RequiereConfirmacion, bloqueado, emitir_token, verificar_password
 from taxiasiste.reportes.auditoria import AuditaEdicion, registrar
+from taxiasiste.utils import campos, segundo_plano
+from taxiasiste.utils.seguridad import LimiteRecuperacion
 
 from .bajas import BajaError, dar_de_baja_usuario, reactivar_usuario
 from .emails import (
@@ -19,12 +21,20 @@ from .permissions import EsAdministrador
 from .serializers import PerfilEditarSerializer, PerfilSerializer, RolSerializer, UsuarioSerializer
 from .serializers_personas import ConductorNuevoSerializer
 
-PASSWORD_MIN_LEN = 6
+
+def _entregar_clave_temporal(id_usuario):
+    usuario = Usuario.objects.get(pk=id_usuario)
+    clave = generar_clave()
+    # Primero se envia: si el correo no sale, la clave vigente no se toca (nadie queda fuera).
+    if enviar_clave_temporal(usuario, clave):
+        usuario.password_hash = make_password(clave)
+        usuario.save(update_fields=['password_hash'])
 
 
 class RolViewSet(ReadOnlyModelViewSet):
     queryset = Rol.objects.filter(activo=1)
     serializer_class = RolSerializer
+    permission_classes = [EsAdministrador]
 
 
 class UsuarioViewSet(AuditaEdicion, ModelViewSet):
@@ -49,9 +59,14 @@ class UsuarioViewSet(AuditaEdicion, ModelViewSet):
             return [AllowAny()]
         if self.action in self.ACCIONES_CONFIRMADAS:
             return [EsAdministrador(), RequiereConfirmacion()]
-        if self.action in ('create', 'destroy', 'crear_conductor', 'historial'):
+        if self.action in ('list', 'retrieve', 'create', 'destroy', 'crear_conductor', 'historial'):
             return [EsAdministrador()]
         return [IsAuthenticated()]
+
+    def get_throttles(self):
+        if self.action == 'olvide_password':
+            return [LimiteRecuperacion()]
+        return super().get_throttles()
 
     @action(detail=False, methods=['post'])
     def confirmar_identidad(self, request):
@@ -64,7 +79,8 @@ class UsuarioViewSet(AuditaEdicion, ModelViewSet):
             registrar(request, 'USUARIO', request.user.pk, 'CONFIRMACION_BLOQUEADA',
                       detalle='Intento de confirmar con la cuenta bloqueada por demasiados fallos')
             return Response({'detail': 'Demasiados intentos. Espera unos minutos.'}, status=429)
-        if not verificar_password(request.user, request.data.get('password')):
+        password = request.data.get('password')
+        if not verificar_password(request.user, password if isinstance(password, str) else ''):
             registrar(request, 'USUARIO', request.user.pk, 'CONFIRMACION_FALLIDA', detalle='Contraseña incorrecta')
             return Response({'detail': 'Contraseña incorrecta.'}, status=400)
         return Response({'token': emitir_token(request.user), 'expira_en': settings.CONFIRMACION_SEGUNDOS})
@@ -77,7 +93,7 @@ class UsuarioViewSet(AuditaEdicion, ModelViewSet):
         usuario, socio, movil, clave = entrada.save()
         correo_enviado = enviar_credenciales_iniciales(usuario, clave)
         registrar(request, 'USUARIO', usuario.pk, 'CONDUCTOR_CREADO',
-                  detalle=f'{socio.nombre} {socio.apellido} ({socio.rut}), vehículo {movil.patente}; '
+                  detalle=f'{socio.nombre} {socio.apellido} ({campos.formatear_rut(socio.rut)}), vehículo {movil.patente}; '
                           f'credenciales {"enviadas" if correo_enviado else "NO enviadas"} a {usuario.email}')
         from taxiasiste.moviles.serializers import MovilSerializer
         from taxiasiste.socios.serializers import SocioSerializer
@@ -187,10 +203,9 @@ class UsuarioViewSet(AuditaEdicion, ModelViewSet):
         actual = request.data.get('password_actual', '')
         nueva = request.data.get('password_nueva', '')
 
-        if not actual or not nueva:
+        if not actual or not nueva or not isinstance(actual, str):
             return Response({'detail': 'password_actual y password_nueva son requeridos.'}, status=400)
-        if len(nueva) < PASSWORD_MIN_LEN:
-            return Response({'detail': f'La nueva contraseña debe tener al menos {PASSWORD_MIN_LEN} caracteres.'}, status=400)
+        campos.dato(request.data, 'password_nueva', campos.password_nueva)
 
         usuario = request.user
         if not check_password(actual, usuario.password_hash):
@@ -203,9 +218,7 @@ class UsuarioViewSet(AuditaEdicion, ModelViewSet):
     @action(detail=True, methods=['post'])
     def resetear_password(self, request, pk=None):
         """Un Administrador resetea la contraseña de cualquier usuario, sin pedir la actual."""
-        nueva = request.data.get('password_nueva', '')
-        if len(nueva) < PASSWORD_MIN_LEN:
-            return Response({'detail': f'La nueva contraseña debe tener al menos {PASSWORD_MIN_LEN} caracteres.'}, status=400)
+        nueva = campos.dato(request.data, 'password_nueva', campos.password_nueva, requerido=True)
 
         usuario = self.get_object()
         usuario.password_hash = make_password(nueva)
@@ -248,16 +261,15 @@ class UsuarioViewSet(AuditaEdicion, ModelViewSet):
         mensaje generico, exista o no el correo, para no filtrar que correos
         estan registrados.
         """
-        email = (request.data.get('email') or '').strip()
+        email = request.data.get('email')
+        email = email.strip() if isinstance(email, str) and len(email) <= 100 else ''
         mensaje_generico = 'Si la casilla de correo existe, te llegará un correo con una clave temporal.'
 
         if email:
-            usuario = Usuario.objects.filter(email__iexact=email).select_related('rol').first()
+            usuario = Usuario.objects.filter(email__iexact=email, estado='ACTIVO').first()
             if usuario:
-                clave_temporal = generar_clave()
-                usuario.password_hash = make_password(clave_temporal)
-                usuario.save(update_fields=['password_hash'])
-                enviar_clave_temporal(usuario, clave_temporal)
+                # En segundo plano: la respuesta tarda lo mismo exista o no el correo.
+                segundo_plano.encolar(_entregar_clave_temporal, usuario.pk)
 
         return Response({'detail': mensaje_generico})
 

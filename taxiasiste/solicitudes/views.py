@@ -11,8 +11,9 @@ from rest_framework.viewsets import ModelViewSet
 
 from taxiasiste.reportes.auditoria import AuditaEdicion, registrar
 from taxiasiste.moviles.models import Movil
-from taxiasiste.usuarios.permissions import EsAdminOCentral, EsAdministrador
-from taxiasiste.views import calcular_ruta, geocodificar_direccion
+from taxiasiste.usuarios.permissions import EsAdminOCentral, EsAdministrador, con_rol, rol_de
+from taxiasiste.utils import campos
+from taxiasiste.views import _parametro_float, calcular_ruta, geocodificar_direccion
 
 from . import agenda_conductor, reservas_logic
 from .models import Pasajero, Reserva, Solicitud
@@ -65,7 +66,7 @@ class PasajeroViewSet(AuditaEdicion, ModelViewSet):
 
     @staticmethod
     def _detalle(p):
-        return f'{p.nombre} {p.apellido} ({p.rut})'
+        return f'{p.nombre} {p.apellido} ({campos.formatear_rut(p.rut)})'
 
     def _hay_viajes_vigentes(self, pasajero):
         return (Solicitud.objects.filter(pasajero=pasajero, estado__in=ESTADOS_SOLICITUD_VIGENTE).exists()
@@ -96,10 +97,14 @@ class PasajeroViewSet(AuditaEdicion, ModelViewSet):
         y ?estado= activos | bloqueados | baja.
         """
         qs = Pasajero.objects.all().order_by('apellido', 'nombre')
-        texto = request.query_params.get('q', '').strip()
+        texto = request.query_params.get('q', '').strip()[:100]
         if texto:
-            qs = qs.filter(Q(rut__icontains=texto) | Q(nombre__icontains=texto)
-                           | Q(apellido__icontains=texto) | Q(telefono__icontains=texto))
+            criterio = (Q(nombre__icontains=texto) | Q(apellido__icontains=texto) | Q(telefono__icontains=texto)
+                        | Q(rut__icontains=texto))
+            if any(c.isdigit() for c in texto):
+                for variante in campos.variantes_rut(texto):
+                    criterio |= Q(rut__icontains=variante)
+            qs = qs.filter(criterio)
         estado = request.query_params.get('estado', '').strip()
         if estado == 'activos':
             qs = qs.filter(activo=1, bloqueado_domicilio=0)
@@ -123,7 +128,7 @@ class PasajeroViewSet(AuditaEdicion, ModelViewSet):
         pasajero = get_object_or_404(Pasajero, pk=pk)
         if pasajero.bloqueado_domicilio:
             return Response(PasajeroSerializer(pasajero).data)
-        motivo = str(request.data.get('motivo') or '').strip()
+        motivo = campos.dato(request.data, 'motivo', campos.texto_libre, maximo=300)
         pasajero.bloqueado_domicilio = 1
         pasajero.save(update_fields=['bloqueado_domicilio'])
         registrar(request, 'PASAJERO', pasajero.pk, 'BLOQUEADO', anterior=0, nuevo=1,
@@ -161,7 +166,7 @@ class PasajeroViewSet(AuditaEdicion, ModelViewSet):
         """Un administrador levanta el bloqueo de un pasajero y reinicia su contador de incumplimientos."""
         pasajero = get_object_or_404(Pasajero, pk=pk)
         registrar(request, 'PASAJERO', pasajero.pk, 'BLOQUEO_LEVANTADO', anterior=pasajero.incumplimientos,
-                  nuevo=0, detalle=f'{pasajero.nombre} {pasajero.apellido} ({pasajero.rut})')
+                  nuevo=0, detalle=self._detalle(pasajero))
         pasajero.incumplimientos = 0
         pasajero.bloqueado_domicilio = 0
         pasajero.save(update_fields=['incumplimientos', 'bloqueado_domicilio'])
@@ -170,13 +175,16 @@ class PasajeroViewSet(AuditaEdicion, ModelViewSet):
     @action(detail=False, methods=['get'])
     def buscar_rut(self, request):
         """Autocompletar por RUT en la central."""
-        rut = request.query_params.get('rut', '').strip()
-        if not rut:
+        rut = request.query_params.get('rut', '').strip()[:20]
+        if not campos.limpiar_rut(rut):
             return Response(
                 {'detail': 'Parámetro rut requerido.'},
                 status=status.HTTP_400_BAD_REQUEST,
             )
-        qs = self.queryset.filter(rut__icontains=rut)
+        criterio = Q()
+        for variante in campos.variantes_rut(rut):
+            criterio |= Q(rut__icontains=variante)
+        qs = self.queryset.filter(criterio)
         return Response(PasajeroSerializer(qs, many=True).data)
 
 
@@ -185,6 +193,13 @@ class SolicitudViewSet(ModelViewSet):
         'pasajero', 'movil', 'usuario_central'
     ).order_by('-fecha_hora')
     serializer_class = SolicitudSerializer
+
+    def get_permissions(self):
+        if self.action in ('pendientes', 'pendientes_con_distancia', 'cambiar_estado'):
+            return [IsAuthenticated(), con_rol('Administrador', 'Central', 'Conductor')()]
+        if self.action == 'destroy':
+            return [IsAuthenticated(), EsAdministrador()]
+        return [IsAuthenticated(), EsAdminOCentral()]
 
     def get_serializer_class(self):
         if self.action == 'list':
@@ -238,10 +253,9 @@ class SolicitudViewSet(ModelViewSet):
         pantalla (no hay polling automatico) -- a proposito, para no gastar
         cuota de Google en cada actualizacion silenciosa.
         """
-        try:
-            lat = float(request.query_params['lat'])
-            lng = float(request.query_params['lng'])
-        except (KeyError, ValueError):
+        lat = _parametro_float(request.query_params, 'lat')
+        lng = _parametro_float(request.query_params, 'lng')
+        if lat is None or lng is None:
             return Response(
                 {'detail': 'Se requieren lat y lng (numericos) con la posicion actual del conductor.'},
                 status=status.HTTP_400_BAD_REQUEST,
@@ -311,8 +325,17 @@ class SolicitudViewSet(ModelViewSet):
     def cambiar_estado(self, request, pk=None):
         """Transición de estado validada según el flujo del negocio."""
         solicitud = self.get_object()
-        nuevo_estado = request.data.get('estado', '').upper()
-        movil_id = request.data.get('movil')
+        nuevo_estado = str(request.data.get('estado') or '').upper()
+        movil_id = campos.dato(request.data, 'movil', campos.entero_positivo)
+        observacion_limpia = campos.dato(request.data, 'observacion', campos.texto_libre, maximo=500)
+
+        if rol_de(request) == 'Conductor':
+            # Un conductor solo toma carreras para su movil y solo mueve las suyas.
+            propios = set(Movil.objects.filter(socio__usuario=request.user).values_list('pk', flat=True))
+            tomando = nuevo_estado == 'ASIGNADO'
+            objetivo = movil_id if tomando else solicitud.movil_id
+            if (objetivo is None and not tomando) or (objetivo is not None and objetivo not in propios):
+                return Response({'detail': 'Esa solicitud no es de tu móvil.'}, status=status.HTTP_403_FORBIDDEN)
 
         estados_posibles = TRANSICIONES_VALIDAS.get(solicitud.estado, [])
         if nuevo_estado not in estados_posibles:
@@ -337,9 +360,8 @@ class SolicitudViewSet(ModelViewSet):
                     status=status.HTTP_400_BAD_REQUEST,
                 )
             solicitud.fecha_asignacion = ahora
-            observacion = request.data.get('observacion')
-            if observacion:
-                solicitud.observaciones = observacion
+            if observacion_limpia:
+                solicitud.observaciones = observacion_limpia
                 update_fields.append('observaciones')
             error = self._asignar_si_alcanza(
                 request, solicitud, movil_id, update_fields + ['movil', 'fecha_asignacion'])
@@ -369,9 +391,8 @@ class SolicitudViewSet(ModelViewSet):
                 solicitud.movil.estado_operativo = 'DISPONIBLE'
                 solicitud.movil.save(update_fields=['estado_operativo'])
 
-        observacion = request.data.get('observacion')
-        if observacion:
-            solicitud.observaciones = observacion
+        if observacion_limpia:
+            solicitud.observaciones = observacion_limpia
             update_fields.append('observaciones')
 
         solicitud.save(update_fields=update_fields)

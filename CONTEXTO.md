@@ -464,3 +464,17 @@ estado_nuevo VARCHAR2(50), detalle VARCHAR2(500),
 ip_origen VARCHAR2(45), fecha_hora TIMESTAMP DEFAULT SYSTIMESTAMP
 CHECK entidad_tipo IN ('SOLICITUD','BLOQUEO','CUOTA','MOVIL',
                        'SOCIO','USUARIO','PASAJERO','FILA_BASE')
+## Reglas de campos y seguridad (diciembre 2026)
+
+- Reglas por campo en `taxiasiste/utils/campos.py`; la web (`src/utils/campos.ts`) y la app las copian.
+  RUT se guarda **sin puntos ni guion**; teléfonos como `+569XXXXXXXX`; contraseñas nuevas de 8+ con
+  letras y números.
+- Permisos por rol en la API (`usuarios/permissions.py`), igual que el menú del panel.
+- Límites: 5 claves erróneas pausan el ingreso 5 min; topes de peticiones en `.env.example`.
+
+**Al recibir estos cambios, en cada base (local, servidor):** respaldar y correr
+`scripts/migrar_rut_telefono_postgres.sql`.
+
+**En el servidor, además:** `NUM_PROXIES=1` (detrás de nginx; sin esto todos comparten un solo límite),
+`ALLOWED_HOSTS` con la IP o dominio, y `DEBUG=False`. Pendiente de infraestructura: HTTPS,
+`limit_req` en nginx o un servicio tipo Cloudflare contra DDoS, y proteger los archivos de `media/`.

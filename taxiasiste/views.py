@@ -4,9 +4,11 @@ import requests
 from django.conf import settings
 from django.utils import timezone
 from rest_framework import status
-from rest_framework.decorators import api_view, permission_classes
+from rest_framework.decorators import api_view, permission_classes, throttle_classes
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
+
+from taxiasiste.utils.seguridad import LimiteMapas
 
 # Google Geocoding/Directions exigen la key como query param — por eso esto
 # pasa por el backend (clave "TaxiAsiste - Backend", restringida por API) en
@@ -122,9 +124,10 @@ def geocodificar_direccion(direccion, bounds=None):
 
 @api_view(['GET'])
 @permission_classes([IsAuthenticated])
+@throttle_classes([LimiteMapas])
 def geocodificar(request):
     """Convierte una direccion en texto a lat/lng usando Google Geocoding API."""
-    direccion = request.query_params.get('direccion', '').strip()
+    direccion = request.query_params.get('direccion', '').strip()[:200]
     if not direccion:
         return Response({'detail': 'Parametro "direccion" es requerido.'}, status=status.HTTP_400_BAD_REQUEST)
 
@@ -367,10 +370,12 @@ def _resolver_punto(texto, lat, lng):
 
 
 def _parametro_float(params, nombre):
+    """Coordenada numerica valida, o None."""
     try:
-        return float(params[nombre])
+        valor = float(params[nombre])
     except (KeyError, ValueError):
         return None
+    return valor if math.isfinite(valor) and -180 <= valor <= 180 else None
 
 
 def _error_geocodificacion(error, extremo):
@@ -384,6 +389,7 @@ def _error_geocodificacion(error, extremo):
 
 @api_view(['GET'])
 @permission_classes([IsAuthenticated])
+@throttle_classes([LimiteMapas])
 def cotizar_tarifa(request):
     """
     Cotizador de tarifa aproximada para responder "¿cuanto sale a X?" (en la
@@ -403,8 +409,8 @@ def cotizar_tarifa(request):
     q = request.query_params
     o_lat, o_lng = _parametro_float(q, 'origen_lat'), _parametro_float(q, 'origen_lng')
     d_lat, d_lng = _parametro_float(q, 'destino_lat'), _parametro_float(q, 'destino_lng')
-    origen_texto = (q.get('origen_texto') or '').strip()
-    destino_texto = (q.get('destino_texto') or '').strip()
+    origen_texto = (q.get('origen_texto') or '').strip()[:200]
+    destino_texto = (q.get('destino_texto') or '').strip()[:200]
 
     if (d_lat is None or d_lng is None) and not destino_texto:
         return Response({'detail': 'Indica la direccion de destino.'}, status=status.HTTP_400_BAD_REQUEST)
@@ -496,6 +502,7 @@ def cotizar_tarifa(request):
 
 @api_view(['GET'])
 @permission_classes([IsAuthenticated])
+@throttle_classes([LimiteMapas])
 def estimar_tarifa(request):
     """
     Estima cuanto deberia marcar el taximetro para un traslado desde
@@ -509,10 +516,9 @@ def estimar_tarifa(request):
     """
     from taxiasiste.solicitudes.models import DESTINO_UNICO
 
-    try:
-        origen_lat = float(request.query_params['origen_lat'])
-        origen_lng = float(request.query_params['origen_lng'])
-    except (KeyError, ValueError):
+    origen_lat = _parametro_float(request.query_params, 'origen_lat')
+    origen_lng = _parametro_float(request.query_params, 'origen_lng')
+    if origen_lat is None or origen_lng is None:
         return Response(
             {'detail': 'Se requieren origen_lat y origen_lng (numericos).'},
             status=status.HTTP_400_BAD_REQUEST,
@@ -538,14 +544,13 @@ def estimar_tarifa(request):
 
 @api_view(['GET'])
 @permission_classes([IsAuthenticated])
+@throttle_classes([LimiteMapas])
 def ruta(request):
     """Traza la ruta origen->destino usando Google Directions API. Devuelve un GeoJSON LineString."""
-    try:
-        origen_lat = float(request.query_params['origen_lat'])
-        origen_lng = float(request.query_params['origen_lng'])
-        destino_lat = float(request.query_params['destino_lat'])
-        destino_lng = float(request.query_params['destino_lng'])
-    except (KeyError, ValueError):
+    origen_lat, origen_lng, destino_lat, destino_lng = (
+        _parametro_float(request.query_params, nombre)
+        for nombre in ('origen_lat', 'origen_lng', 'destino_lat', 'destino_lng'))
+    if None in (origen_lat, origen_lng, destino_lat, destino_lng):
         return Response(
             {'detail': 'Se requieren origen_lat, origen_lng, destino_lat, destino_lng (numericos).'},
             status=status.HTTP_400_BAD_REQUEST,

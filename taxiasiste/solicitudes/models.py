@@ -1,4 +1,6 @@
 from django.db import models
+
+from taxiasiste.utils.campos import formatear_rut
 from django.utils import timezone
 
 from taxiasiste.utils.oracle_seq import nextval
@@ -43,7 +45,7 @@ class Pasajero(models.Model):
         super().save(*args, **kwargs)
 
     def __str__(self):
-        return f'{self.nombre} {self.apellido} ({self.rut})'
+        return f'{self.nombre} {self.apellido} ({formatear_rut(self.rut)})'
 
 
 class Solicitud(models.Model):

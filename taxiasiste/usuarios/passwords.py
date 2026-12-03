@@ -7,4 +7,8 @@ LARGO_CLAVE = 8
 
 
 def generar_clave() -> str:
-    return ''.join(secrets.choice(ALFABETO_CLAVE) for _ in range(LARGO_CLAVE))
+    while True:
+        clave = ''.join(secrets.choice(ALFABETO_CLAVE) for _ in range(LARGO_CLAVE))
+        # Cumple la misma regla que las claves que elige la persona: letras y numeros.
+        if any(c.isdigit() for c in clave) and any(c.isalpha() for c in clave):
+            return clave

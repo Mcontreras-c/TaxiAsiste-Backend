@@ -23,6 +23,7 @@ GOOGLE_MAPS_API_KEY = config('GOOGLE_MAPS_API_KEY', default='')
 EMAIL_BACKEND = 'django.core.mail.backends.smtp.EmailBackend'
 EMAIL_HOST = 'smtp.gmail.com'
 EMAIL_PORT = 587
+EMAIL_TIMEOUT = 10  # si el correo no responde, no deja colgada la accion que lo envia
 EMAIL_USE_TLS = True
 EMAIL_HOST_USER = config('EMAIL_HOST_USER', default='')
 EMAIL_HOST_PASSWORD = config('EMAIL_HOST_PASSWORD', default='')
@@ -40,7 +41,8 @@ FILA_INACTIVIDAD_MIN = config('FILA_INACTIVIDAD_MIN', default=5, cast=int)
 # Segundos que tiene un conductor llamado para pulsar "Voy" antes de pasar al final de la fila.
 FILA_LLAMADO_SEGUNDOS = config('FILA_LLAMADO_SEGUNDOS', default=180, cast=int)
 
-ALLOWED_HOSTS = ['*']
+# En el servidor: ALLOWED_HOSTS=midominio.cl,45.236.130.233 en el .env.
+ALLOWED_HOSTS = config('ALLOWED_HOSTS', default='*').split(',')
 
 INSTALLED_APPS = [
     'django.contrib.admin',
@@ -64,6 +66,7 @@ INSTALLED_APPS = [
 MIDDLEWARE = [
     'corsheaders.middleware.CorsMiddleware',
     'django.middleware.security.SecurityMiddleware',
+    'taxiasiste.utils.seguridad.RechazarNulosMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
     'django.middleware.csrf.CsrfViewMiddleware',
@@ -142,7 +145,38 @@ REST_FRAMEWORK = {
     'DEFAULT_PERMISSION_CLASSES': (
         'rest_framework.permissions.IsAuthenticated',
     ),
+    'DEFAULT_PARSER_CLASSES': (
+        'taxiasiste.utils.seguridad.SoloObjetoJSONParser',
+        'rest_framework.parsers.FormParser',
+        'rest_framework.parsers.MultiPartParser',
+    ),
+    'EXCEPTION_HANDLER': 'taxiasiste.utils.errores.manejar_errores',
+    'DEFAULT_THROTTLE_CLASSES': (
+        'rest_framework.throttling.AnonRateThrottle',
+        'rest_framework.throttling.UserRateThrottle',
+    ),
+    # Holgados para el uso normal (la web y la app consultan cada pocos segundos).
+    'DEFAULT_THROTTLE_RATES': {
+        'anon': config('LIMITE_ANONIMO', default='120/min'),
+        'user': config('LIMITE_USUARIO', default='900/min'),
+        'ingreso': config('LIMITE_INGRESO', default='60/min'),
+        'recuperacion': config('LIMITE_RECUPERACION', default='10/hour'),
+        'mapas': config('LIMITE_MAPAS', default='120/min'),
+    },
+    # Proxies delante de Django (1 con nginx): sin esto el limite por IP se puede falsear
+    # con la cabecera X-Forwarded-For, o todos los clientes cuentan como uno solo.
+    'NUM_PROXIES': config('NUM_PROXIES', default=0, cast=int),
 }
+
+# Claves erroneas seguidas (por usuario e IP) antes de frenar el ingreso, y por cuanto tiempo.
+LOGIN_MAX_INTENTOS = config('LOGIN_MAX_INTENTOS', default=5, cast=int)
+LOGIN_BLOQUEO_SEGUNDOS = config('LOGIN_BLOQUEO_SEGUNDOS', default=300, cast=int)
+
+# Cuerpo de una peticion (sin contar archivos) y parte de un archivo que se mantiene en memoria.
+DATA_UPLOAD_MAX_MEMORY_SIZE = 1024 * 1024
+DATA_UPLOAD_MAX_NUMBER_FIELDS = 200
+FILE_UPLOAD_MAX_MEMORY_SIZE = 2 * 1024 * 1024
+X_FRAME_OPTIONS = 'DENY'
 
 # Confirmacion con contrasena para acciones sensibles (ver usuarios/confirmacion.py)
 CONFIRMACION_SEGUNDOS = 120

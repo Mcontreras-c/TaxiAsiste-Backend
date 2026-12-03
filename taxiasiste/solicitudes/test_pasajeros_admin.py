@@ -58,7 +58,7 @@ def test_editar_al_pasajero_queda_en_el_historial(autenticar, admin, cliente):
                                    {'nombre': 'Rosa María', 'telefono': '900000000'}, format='json')
     assert resp.status_code == 200
     cliente.refresh_from_db()
-    assert (cliente.nombre, cliente.telefono) == ('Rosa María', '900000000')
+    assert (cliente.nombre, cliente.telefono) == ('Rosa María', '+56900000000')
     ev = _eventos(cliente, 'EDITADO').get()
     assert 'nombre' in ev.detalle and 'telefono' in ev.detalle
 
@@ -68,7 +68,7 @@ def test_central_cambia_telefono_y_domicilio(autenticar, central, cliente):
                                      {'telefono': '900000000', 'direccion_frecuente': 'Calle Dos 20'}, format='json')
     assert resp.status_code == 200
     cliente.refresh_from_db()
-    assert (cliente.telefono, cliente.direccion_frecuente) == ('900000000', 'Calle Dos 20')
+    assert (cliente.telefono, cliente.direccion_frecuente) == ('+56900000000', 'Calle Dos 20')
 
 
 @pytest.mark.parametrize('campo, valor', [
@@ -93,7 +93,7 @@ def test_el_administrador_edita_la_ficha_completa(autenticar, admin, cliente):
     assert resp.status_code == 200
     cliente.refresh_from_db()
     assert (cliente.nombre, cliente.apellido, cliente.telefono, cliente.direccion_frecuente) == (
-        'Ana', 'Rojas', '900000000', 'Calle Dos 20')
+        'Ana', 'Rojas', '+56900000000', 'Calle Dos 20')
 
 
 def test_central_puede_reenviar_el_nombre_sin_cambiarlo(autenticar, central, cliente):

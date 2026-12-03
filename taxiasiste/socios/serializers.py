@@ -1,10 +1,17 @@
 from django.utils import timezone
 from rest_framework import serializers
 
+from taxiasiste.utils import campos
+
 from .models import Bloqueo, Cuota, Socio, TesoreriaMovimiento
 
 
-class SocioSerializer(serializers.ModelSerializer):
+class SocioSerializer(campos.ReglasCamposMixin, serializers.ModelSerializer):
+    reglas = {
+        'nombre': campos.nombre_persona, 'apellido': campos.nombre_persona,
+        'telefono': campos.telefono_chile, 'direccion': campos.direccion,
+    }
+    estado_socio = serializers.ChoiceField(choices=['ACTIVO', 'INACTIVO', 'BLOQUEADO'], required=False)
     nombre_completo = serializers.SerializerMethodField()
     cuotas_vencidas = serializers.SerializerMethodField()
     # La columna tiene DEFAULT CURRENT_DATE a nivel de Postgres, pero el
@@ -31,6 +38,17 @@ class SocioSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = ['id_socio']
 
+    def validate_rut(self, valor):
+        if self.instance is not None and campos.limpiar_rut(valor) == campos.limpiar_rut(self.instance.rut):
+            return self.instance.rut
+        limpio = campos.rut(valor)
+        otros = Socio.objects.filter(rut__in=campos.variantes_rut(limpio))
+        if self.instance is not None:
+            otros = otros.exclude(pk=self.instance.pk)
+        if otros.exists():
+            raise serializers.ValidationError('Ya existe un socio con ese RUT.')
+        return limpio
+
     def get_nombre_completo(self, obj):
         return f'{obj.nombre} {obj.apellido}'
 
@@ -42,8 +60,10 @@ class SocioSerializer(serializers.ModelSerializer):
         ).count()
 
 
-class CuotaSerializer(serializers.ModelSerializer):
+class CuotaSerializer(campos.ReglasCamposMixin, serializers.ModelSerializer):
+    reglas = {'monto': campos.monto, 'observacion': campos.texto_libre}
     socio_nombre = serializers.CharField(source='socio.__str__', read_only=True)
+    estado_pago = serializers.ChoiceField(choices=['PENDIENTE', 'PAGADO', 'VENCIDO'], required=False)
 
     class Meta:
         model = Cuota
@@ -61,9 +81,11 @@ class CuotaSerializer(serializers.ModelSerializer):
         read_only_fields = ['id_cuota']
 
 
-class BloqueoSerializer(serializers.ModelSerializer):
+class BloqueoSerializer(campos.ReglasCamposMixin, serializers.ModelSerializer):
+    reglas = {'motivo': lambda v: campos.texto_libre(v, 200)}
     socio_nombre = serializers.CharField(source='socio.__str__', read_only=True)
-    activo = serializers.IntegerField(default=1)
+    activo = serializers.IntegerField(default=1, min_value=0, max_value=1)
+    tipo_bloqueo = serializers.ChoiceField(choices=['DISCIPLINARIO', 'MANUAL', 'OTRO', 'CUOTA_VENCIDA'], required=False)
 
     class Meta:
         model = Bloqueo
@@ -78,11 +100,14 @@ class BloqueoSerializer(serializers.ModelSerializer):
             'fecha_fin',
             'activo',
         ]
-        read_only_fields = ['id_bloqueo']
+        read_only_fields = ['id_bloqueo', 'usuario_registra']
 
 
-class TesoreriaMovimientoSerializer(serializers.ModelSerializer):
+class TesoreriaMovimientoSerializer(campos.ReglasCamposMixin, serializers.ModelSerializer):
+    reglas = {'monto': campos.monto, 'descripcion': lambda v: campos.texto_libre(v, 300)}
     usuario_nombre = serializers.CharField(source='usuario_registra.username', read_only=True)
+    tipo = serializers.ChoiceField(choices=['INGRESO', 'EGRESO'])
+    categoria = serializers.ChoiceField(choices=['CUOTA', 'MULTA', 'GASTO_OPERACIONAL', 'OTRO'])
 
     class Meta:
         model = TesoreriaMovimiento
@@ -97,4 +122,4 @@ class TesoreriaMovimientoSerializer(serializers.ModelSerializer):
             'monto',
             'fecha',
         ]
-        read_only_fields = ['id_movimiento']
+        read_only_fields = ['id_movimiento', 'usuario_registra']

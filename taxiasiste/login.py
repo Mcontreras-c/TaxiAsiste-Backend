@@ -10,17 +10,44 @@ from rest_framework.views import APIView
 from rest_framework_simplejwt.exceptions import TokenError
 from rest_framework_simplejwt.tokens import RefreshToken
 
+from taxiasiste.usuarios.emails import ROLES_APP_MOVIL
 from taxiasiste.usuarios.models import Usuario
+from taxiasiste.utils.seguridad import (
+    LimiteIngreso, ingreso_bloqueado, limpiar_fallos_ingreso, registrar_fallo_ingreso,
+)
 
 
 class LoginSerializer(serializers.Serializer):
     username = serializers.CharField()
     password = serializers.CharField()
+    cliente = serializers.CharField(required=False, help_text="La app movil envia 'app'; el panel web, 'web'.")
+
+
+# El paletero trabaja solo con la app: no tiene pantallas en el panel web.
+ROLES_SIN_PANEL_WEB = ('Paletero',)
+
+
+def _credenciales_incorrectas():
+    """
+    Unica respuesta para todo ingreso rechazado (usuario inexistente, clave erronea, cuenta no
+    activa o rol que no corresponde a esa aplicacion): a quien prueba credenciales no se le dice
+    si la cuenta existe, si la clave era correcta ni que rol tiene.
+    """
+    return Response({'detail': 'Credenciales incorrectas.'}, status=status.HTTP_401_UNAUTHORIZED)
+
+
+def _rol_permitido(rol, cliente):
+    if cliente == 'app':
+        return rol in ROLES_APP_MOVIL
+    if cliente == 'web':
+        return rol not in ROLES_SIN_PANEL_WEB
+    return True
 
 
 class LoginView(APIView):
     """Login contra la tabla USUARIOS. Devuelve access + refresh JWT."""
     permission_classes = [AllowAny]
+    throttle_classes = [LimiteIngreso]
 
     @extend_schema(
         request=LoginSerializer,
@@ -33,34 +60,36 @@ class LoginView(APIView):
         ],
     )
     def post(self, request):
-        username = request.data.get('username', '').strip()
+        username = request.data.get('username', '')
         password = request.data.get('password', '')
+        username = username.strip() if isinstance(username, str) else ''
 
-        if not username or not password:
+        if not username or not password or not isinstance(password, str):
             return Response(
                 {'detail': 'username y password son requeridos.'},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        try:
-            usuario = Usuario.objects.select_related('rol').get(username=username)
-        except Usuario.DoesNotExist:
+        # Largos imposibles: no se gasta CPU comparando una clave gigante.
+        if len(username) > 50 or len(password) > 128 or '\x00' in username + password:
+            return _credenciales_incorrectas()
+
+        # Igual para usuarios que existen y que no, para no revelar cuales existen.
+        if ingreso_bloqueado(request, username):
             return Response(
-                {'detail': 'Credenciales incorrectas.'},
-                status=status.HTTP_401_UNAUTHORIZED,
+                {'detail': 'Demasiados intentos. Espera unos minutos.'},
+                status=status.HTTP_429_TOO_MANY_REQUESTS,
             )
 
-        if not check_password(password, usuario.password_hash):
-            return Response(
-                {'detail': 'Credenciales incorrectas.'},
-                status=status.HTTP_401_UNAUTHORIZED,
-            )
+        usuario = Usuario.objects.select_related('rol').filter(username=username).first()
+        if usuario is None or not check_password(password, usuario.password_hash):
+            registrar_fallo_ingreso(request, username)
+            return _credenciales_incorrectas()
+        limpiar_fallos_ingreso(request, username)
 
-        if usuario.estado != 'ACTIVO':
-            return Response(
-                {'detail': f'Usuario {usuario.estado.lower()}. Contacte al administrador.'},
-                status=status.HTTP_403_FORBIDDEN,
-            )
+        # Se rechaza antes de crear la sesion: asi tampoco se le cierra la que tenga abierta.
+        if usuario.estado != 'ACTIVO' or not _rol_permitido(usuario.rol.nombre_rol, request.data.get('cliente')):
+            return _credenciales_incorrectas()
 
         # Sesion unica: este login invalida cualquier token emitido antes para
         # esta cuenta (otro dispositivo/pestaña con la sesion vieja quedara

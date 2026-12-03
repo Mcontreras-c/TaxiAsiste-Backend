@@ -13,6 +13,7 @@ from rest_framework.viewsets import GenericViewSet
 from rest_framework import mixins
 
 from taxiasiste.moviles.models import Movil
+from taxiasiste.utils import campos
 from taxiasiste.views import DIRECTIONS_URL, _resolver_punto, calcular_tarifa_estimada
 
 from . import agenda_conductor, reservas_logic
@@ -228,7 +229,8 @@ class ReservaViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, GenericVi
             reserva.estado = 'CANCELADA'
             reserva.fecha_termino = timezone.now()
             reserva.save(update_fields=['estado', 'fecha_termino'])
-            _registrar(reserva, 'CANCELADA', request, movil=movil, detalle=request.data.get('motivo'))
+            _registrar(reserva, 'CANCELADA', request, movil=movil,
+                       detalle=campos.dato(request.data, 'motivo', campos.texto_libre, maximo=300))
         return Response(self.get_serializer(reserva).data)
 
     # -------------------------------------------------------------- Conductor
@@ -458,7 +460,7 @@ class ReservaViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, GenericVi
                 return Response({'detail': 'Solo se puede liberar una reserva que tiene conductor.'},
                                 status=status.HTTP_409_CONFLICT)
             movil = reserva.movil
-            incumplio = bool(request.data.get('incumplio'))
+            incumplio = str(request.data.get('incumplio')).lower() in ('true', '1')
 
             reserva.estado = 'PROGRAMADA'
             reserva.movil = None
@@ -466,7 +468,7 @@ class ReservaViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, GenericVi
             reserva.save(update_fields=['estado', 'movil', 'fecha_tomada'])
             _liberar_movil(movil)
             _registrar(reserva, 'CONDUCTOR_INCUMPLIO' if incumplio else 'LIBERADA_POR_CENTRAL', request,
-                       movil=movil, detalle=request.data.get('motivo'))
+                       movil=movil, detalle=campos.dato(request.data, 'motivo', campos.texto_libre, maximo=300))
         return Response(self.get_serializer(reserva).data)
 
     @action(detail=False, methods=['get'])

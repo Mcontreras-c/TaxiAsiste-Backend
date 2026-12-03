@@ -114,7 +114,7 @@ def test_crear_conductor_crea_socio_vehiculo_y_cuenta_y_manda_credenciales(auten
 
     assert resp.status_code == 201, resp.data
     usuario = Usuario.objects.get(email='ana.rojas@gmail.com')
-    socio = Socio.objects.get(rut='11111111-1')
+    socio = Socio.objects.get(rut='111111111')  # se guarda sin guion
     movil = Movil.objects.get(patente='AB1234')
     assert usuario.rol.nombre_rol == 'Conductor' and usuario.username == 'arojas'
     assert socio.usuario_id == usuario.pk and movil.socio_id == socio.pk
@@ -132,7 +132,7 @@ def test_crear_conductor_es_todo_o_nada(autenticar, admin, crear_socio, crear_mo
 
     assert resp.status_code == 400
     assert not Usuario.objects.filter(email='ana.rojas@gmail.com').exists()
-    assert not Socio.objects.filter(rut='11111111-1').exists()
+    assert not Socio.objects.filter(rut='111111111').exists()
 
 
 @pytest.mark.django_db

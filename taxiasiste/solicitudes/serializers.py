@@ -1,10 +1,18 @@
 from rest_framework import serializers
 
+from taxiasiste.usuarios.permissions import rol_de
+from taxiasiste.utils import campos
+
 from .models import Pasajero, Solicitud
 
 
-class PasajeroSerializer(serializers.ModelSerializer):
+class PasajeroSerializer(campos.ReglasCamposMixin, serializers.ModelSerializer):
+    reglas = {
+        'nombre': campos.nombre_persona, 'apellido': campos.nombre_persona,
+        'telefono': campos.telefono_chile, 'direccion_frecuente': campos.direccion,
+    }
     nombre_completo = serializers.SerializerMethodField()
+    activo = serializers.IntegerField(required=False, min_value=0, max_value=1)
 
     class Meta:
         model = Pasajero
@@ -23,6 +31,17 @@ class PasajeroSerializer(serializers.ModelSerializer):
         ]
         # El bloqueo lo maneja el sistema (3 incumplimientos) y un administrador (levantarlo).
         read_only_fields = ['id_pasajero', 'incumplimientos', 'bloqueado_domicilio']
+
+    def validate_rut(self, valor):
+        if self.instance is not None and campos.limpiar_rut(valor) == campos.limpiar_rut(self.instance.rut):
+            return self.instance.rut
+        limpio = campos.rut(valor)
+        otros = Pasajero.objects.filter(rut__in=campos.variantes_rut(limpio))
+        if self.instance is not None:
+            otros = otros.exclude(pk=self.instance.pk)
+        if otros.exists():
+            raise serializers.ValidationError('Ya existe un pasajero con ese RUT.')
+        return limpio
 
     def get_nombre_completo(self, obj):
         return f'{obj.nombre} {obj.apellido}'
@@ -54,11 +73,20 @@ class SolicitudListSerializer(serializers.ModelSerializer):
 
     def get_movil_patente(self, obj):
         return obj.movil.patente if obj.movil else None
-        read_only_fields = ['id_solicitud']
+
+    def to_representation(self, instance):
+        datos = super().to_representation(instance)
+        request = self.context.get('request')
+        if request is not None and rol_de(request) == 'Conductor' and instance.pasajero:
+            # El conductor ve el nombre, no el RUT del pasajero.
+            datos['pasajero_nombre'] = f'{instance.pasajero.nombre} {instance.pasajero.apellido}'
+        return datos
 
 
-class SolicitudSerializer(serializers.ModelSerializer):
+class SolicitudSerializer(campos.ReglasCamposMixin, serializers.ModelSerializer):
     """Serializer completo para crear, editar y ver detalle."""
+    reglas = {'origen': campos.direccion, 'observaciones': campos.texto_libre}
+    canal_entrada = serializers.ChoiceField(choices=['TELEFONO', 'APP', 'PRESENCIAL'], required=False)
     pasajero_nombre = serializers.SerializerMethodField()
     movil_patente = serializers.SerializerMethodField()
 
@@ -82,7 +110,11 @@ class SolicitudSerializer(serializers.ModelSerializer):
             'fecha_inicio',
             'fecha_termino',
         ]
-        read_only_fields = ['id_solicitud', 'folio', 'fecha_hora', 'destino']
+        # El estado y el movil solo cambian por cambiar_estado, que valida el flujo.
+        read_only_fields = [
+            'id_solicitud', 'folio', 'fecha_hora', 'destino', 'estado', 'movil', 'usuario_central',
+            'fecha_asignacion', 'fecha_inicio', 'fecha_termino',
+        ]
 
     def get_pasajero_nombre(self, obj):
         return str(obj.pasajero) if obj.pasajero else None

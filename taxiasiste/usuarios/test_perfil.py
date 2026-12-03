@@ -65,7 +65,7 @@ def test_telefono_de_conductor_se_guarda_en_su_socio(autenticar, crear_usuario, 
 
     socio.refresh_from_db()
     u.refresh_from_db()
-    assert socio.telefono == '912345678'
+    assert socio.telefono == '+56912345678'
     assert u.telefono is None
 
 

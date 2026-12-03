@@ -1,9 +1,9 @@
-import re
-
 from django.contrib.auth.hashers import make_password
 from django.db import transaction
 from django.utils import timezone
 from rest_framework import serializers
+
+from taxiasiste.utils import campos
 
 from .emails import enviar_credenciales_iniciales
 from .models import Rol, Usuario
@@ -17,7 +17,9 @@ class RolSerializer(serializers.ModelSerializer):
         fields = ['id_rol', 'nombre_rol', 'descripcion', 'activo']
 
 
-class UsuarioSerializer(serializers.ModelSerializer):
+class UsuarioSerializer(campos.ReglasCamposMixin, serializers.ModelSerializer):
+    reglas = {'username': campos.username, 'nombre': campos.nombre_persona, 'apellido': campos.nombre_persona}
+    estado = serializers.ChoiceField(choices=['ACTIVO', 'INACTIVO', 'BLOQUEADO'], required=False)
     rol = RolSerializer(read_only=True)
     id_rol = serializers.PrimaryKeyRelatedField(
         queryset=Rol.objects.all(),
@@ -74,6 +76,7 @@ class UsuarioSerializer(serializers.ModelSerializer):
         return obj.username
 
     def validate(self, attrs):
+        attrs = super().validate(attrs)
         # El correo es el UNICO canal de entrega de la clave generada -- sin
         # el, la cuenta quedaria creada sin forma de comunicar el acceso.
         if self.instance is None and not attrs.get('email'):
@@ -173,20 +176,9 @@ class PerfilSerializer(serializers.Serializer):
         return self.socio_de(obj) is not None
 
 
-TELEFONO_RE = re.compile(r'^\+?\d{8,15}$')
-
-
 def normalizar_telefono(valor):
-    """
-    Quita espacios, guiones y parentesis y valida que queden solo digitos (con
-    un + opcional al inicio), entre 8 y 15. Devuelve None si viene vacio.
-    """
-    limpio = re.sub(r'[\s\-()]', '', valor or '')
-    if not limpio:
-        return None
-    if not TELEFONO_RE.match(limpio):
-        raise serializers.ValidationError('Teléfono inválido: usa solo números (ej. +56 9 1234 5678).')
-    return limpio
+    """Celular chileno como '+569XXXXXXXX', o None si viene vacio."""
+    return campos.telefono_chile(valor)
 
 
 class PerfilEditarSerializer(serializers.Serializer):

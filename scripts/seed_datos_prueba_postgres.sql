@@ -57,63 +57,63 @@ INSERT INTO "USUARIOS" (id_usuario, id_rol, username, password_hash, email, esta
 
 -- ===================== "SOCIOS" =====================
 INSERT INTO "SOCIOS" (id_socio, id_usuario, rut, nombre, apellido, telefono, direccion, estado_socio, fecha_ingreso)
-  SELECT nextval('seq_socios'), id_usuario, '12345678-9', 'Juan', 'Perez', '912345678', 'Av. Principal 123', 'ACTIVO', CURRENT_DATE
+  SELECT nextval('seq_socios'), id_usuario, '123456789', 'Juan', 'Perez', '+56912345678', 'Av. Principal 123', 'ACTIVO', CURRENT_DATE
   FROM "USUARIOS" WHERE username = 'conductor'
   ON CONFLICT (rut) DO NOTHING;
 INSERT INTO "SOCIOS" (id_socio, id_usuario, rut, nombre, apellido, telefono, direccion, estado_socio, fecha_ingreso) VALUES
-  (nextval('seq_socios'), NULL, '87654321-0', 'Rodrigo', 'Vega', '922876543', 'Pasaje Sur 5', 'BLOQUEADO', CURRENT_DATE)
+  (nextval('seq_socios'), NULL, '876543210', 'Rodrigo', 'Vega', '+56922876543', 'Pasaje Sur 5', 'BLOQUEADO', CURRENT_DATE)
   ON CONFLICT (rut) DO NOTHING;
 INSERT INTO "SOCIOS" (id_socio, id_usuario, rut, nombre, apellido, telefono, direccion, estado_socio, fecha_ingreso) VALUES
-  (nextval('seq_socios'), NULL, '98765432-1', 'Pedro', 'Soto', '911987654', 'Calle Norte 22', 'ACTIVO', CURRENT_DATE)
+  (nextval('seq_socios'), NULL, '987654321', 'Pedro', 'Soto', '+56911987654', 'Calle Norte 22', 'ACTIVO', CURRENT_DATE)
   ON CONFLICT (rut) DO NOTHING;
 
 -- ===================== "MOVILES" =====================
 INSERT INTO "MOVILES" (id_movil, id_socio, patente, marca, modelo, anio, color, estado_operativo, fecha_registro)
   SELECT nextval('seq_moviles'), id_socio, 'ABCD12', 'Toyota', 'Corolla', 2020, 'Blanco', 'DISPONIBLE', CURRENT_DATE
-  FROM "SOCIOS" WHERE rut = '12345678-9'
+  FROM "SOCIOS" WHERE rut = '123456789'
   ON CONFLICT (patente) DO NOTHING;
 INSERT INTO "MOVILES" (id_movil, id_socio, patente, marca, modelo, anio, color, estado_operativo, fecha_registro)
   SELECT nextval('seq_moviles'), id_socio, 'MNOP56', 'Kia', 'Rio', 2021, 'Gris', 'BLOQUEADO', CURRENT_DATE
-  FROM "SOCIOS" WHERE rut = '87654321-0'
+  FROM "SOCIOS" WHERE rut = '876543210'
   ON CONFLICT (patente) DO NOTHING;
 INSERT INTO "MOVILES" (id_movil, id_socio, patente, marca, modelo, anio, color, estado_operativo, fecha_registro)
   SELECT nextval('seq_moviles'), id_socio, 'WXYZ34', 'Hyundai', 'Accent', 2019, 'Negro', 'DISPONIBLE', CURRENT_DATE
-  FROM "SOCIOS" WHERE rut = '98765432-1'
+  FROM "SOCIOS" WHERE rut = '987654321'
   ON CONFLICT (patente) DO NOTHING;
 
 -- ===================== "CUOTAS" (pagada, vencida, pendiente) =====================
 INSERT INTO "CUOTAS" (id_cuota, id_socio, periodo, monto, estado_pago, fecha_vencimiento, fecha_pago)
   SELECT nextval('seq_cuotas'), id_socio, DATE '2026-05-01', 50000, 'PAGADO', DATE '2026-05-31', DATE '2026-05-20'
-  FROM "SOCIOS" WHERE rut = '12345678-9'
+  FROM "SOCIOS" WHERE rut = '123456789'
   ON CONFLICT (id_socio, periodo) DO NOTHING;
 INSERT INTO "CUOTAS" (id_cuota, id_socio, periodo, monto, estado_pago, fecha_vencimiento, fecha_pago)
   SELECT nextval('seq_cuotas'), id_socio, DATE '2026-06-01', 50000, 'VENCIDO', DATE '2026-06-30', NULL
-  FROM "SOCIOS" WHERE rut = '12345678-9'
+  FROM "SOCIOS" WHERE rut = '123456789'
   ON CONFLICT (id_socio, periodo) DO NOTHING;
 INSERT INTO "CUOTAS" (id_cuota, id_socio, periodo, monto, estado_pago, fecha_vencimiento, fecha_pago)
   SELECT nextval('seq_cuotas'), id_socio, DATE '2026-07-01', 50000, 'PENDIENTE', DATE '2026-07-31', NULL
-  FROM "SOCIOS" WHERE rut = '12345678-9'
+  FROM "SOCIOS" WHERE rut = '123456789'
   ON CONFLICT (id_socio, periodo) DO NOTHING;
 
 -- ===================== "PASAJEROS" =====================
 INSERT INTO "PASAJEROS" (id_pasajero, rut, nombre, apellido, telefono, direccion_frecuente, fecha_registro, activo) VALUES
-  (nextval('seq_pasajeros'), '11222333-4', 'Maria', 'Lopez', '934333333', 'Av. Central 100', CURRENT_DATE, 1)
+  (nextval('seq_pasajeros'), '112223334', 'Maria', 'Lopez', '+56934333333', 'Av. Central 100', CURRENT_DATE, 1)
   ON CONFLICT (rut) DO NOTHING;
 INSERT INTO "PASAJEROS" (id_pasajero, rut, nombre, apellido, telefono, direccion_frecuente, fecha_registro, activo) VALUES
-  (nextval('seq_pasajeros'), '55666777-8', 'Jorge', 'Castillo', '945666777', 'Camino Real 400', CURRENT_DATE, 1)
+  (nextval('seq_pasajeros'), '556667778', 'Jorge', 'Castillo', '+56945666777', 'Camino Real 400', CURRENT_DATE, 1)
   ON CONFLICT (rut) DO NOTHING;
 INSERT INTO "PASAJEROS" (id_pasajero, rut, nombre, apellido, telefono, direccion_frecuente, fecha_registro, activo) VALUES
-  (nextval('seq_pasajeros'), '77888999-0', 'Claudia', 'Fernandez', '956888999', 'Villa Alegre 300', CURRENT_DATE, 1)
+  (nextval('seq_pasajeros'), '778889990', 'Claudia', 'Fernandez', '+56956888999', 'Villa Alegre 300', CURRENT_DATE, 1)
   ON CONFLICT (rut) DO NOTHING;
 
 -- ===================== "SOLICITUDES" =====================
 -- Una PENDIENTE (para probar "Aceptar solicitud" desde el conductor) y una COMPLETADA (historial)
 INSERT INTO "SOLICITUDES" (id_solicitud, id_pasajero, id_movil, folio, origen, destino, fecha_hora, estado, canal_entrada)
   SELECT nextval('seq_solicitudes'), p.id_pasajero, NULL, 'SOL-2026-SEED1', 'Los Pinos 789', 'Hospital Regional', CURRENT_TIMESTAMP, 'PENDIENTE', 'TELEFONO'
-  FROM "PASAJEROS" p WHERE p.rut = '11222333-4'
+  FROM "PASAJEROS" p WHERE p.rut = '112223334'
   ON CONFLICT (folio) DO NOTHING;
 INSERT INTO "SOLICITUDES" (id_solicitud, id_pasajero, id_movil, folio, origen, destino, fecha_hora, estado, canal_entrada, fecha_asignacion, fecha_inicio, fecha_termino)
   SELECT nextval('seq_solicitudes'), p.id_pasajero, m.id_movil, 'SOL-2026-SEED2', 'Camino Real 400', 'Aeropuerto', CURRENT_TIMESTAMP - INTERVAL '1 day', 'COMPLETADO', 'APP',
          CURRENT_TIMESTAMP - INTERVAL '1 day', CURRENT_TIMESTAMP - INTERVAL '1 day', CURRENT_TIMESTAMP - INTERVAL '1 day'
-  FROM "PASAJEROS" p, "MOVILES" m WHERE p.rut = '55666777-8' AND m.patente = 'ABCD12'
+  FROM "PASAJEROS" p, "MOVILES" m WHERE p.rut = '556667778' AND m.patente = 'ABCD12'
   ON CONFLICT (folio) DO NOTHING;

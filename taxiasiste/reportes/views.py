@@ -1,5 +1,6 @@
 from django.utils import timezone
-from rest_framework.decorators import api_view
+from rest_framework.decorators import api_view, permission_classes
+from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.viewsets import ReadOnlyModelViewSet
 
@@ -7,7 +8,8 @@ from taxiasiste.socios.models import Bloqueo, Cuota, Socio
 from taxiasiste.moviles.models import Movil
 from taxiasiste.solicitudes.models import Solicitud
 
-from taxiasiste.usuarios.permissions import EsAdministrador
+from taxiasiste.usuarios.permissions import EsAdministrador, ManejaDinero, VeDashboard, VeSocios
+from taxiasiste.utils import campos
 
 from .models import HistorialEvento
 from .serializers import HistorialEventoSerializer
@@ -25,7 +27,7 @@ class HistorialEventoViewSet(ReadOnlyModelViewSet):
         if entidad_tipo:
             qs = qs.filter(entidad_tipo=entidad_tipo.upper())
         if entidad_id:
-            qs = qs.filter(entidad_id=entidad_id)
+            qs = qs.filter(entidad_id=campos.dato(self.request.query_params, 'entidad_id', campos.entero_positivo))
         return qs
 
     def list(self, request, *args, **kwargs):
@@ -38,6 +40,7 @@ class HistorialEventoViewSet(ReadOnlyModelViewSet):
 
 
 @api_view(['GET'])
+@permission_classes([IsAuthenticated, VeDashboard])
 def dashboard(request):
     """Resumen general para el panel principal."""
     hoy = timezone.now().date()
@@ -87,6 +90,7 @@ def dashboard(request):
 
 
 @api_view(['GET'])
+@permission_classes([IsAuthenticated, VeDashboard])
 def solicitudes_por_estado(request):
     """Conteo de solicitudes agrupado por estado."""
     from django.db.models import Count
@@ -95,6 +99,7 @@ def solicitudes_por_estado(request):
 
 
 @api_view(['GET'])
+@permission_classes([IsAuthenticated, VeSocios])
 def socios_bloqueados(request):
     """Lista de socios con bloqueo activo."""
     bloqueos = Bloqueo.objects.filter(activo=1).select_related('socio').order_by('-fecha_inicio')
@@ -114,6 +119,7 @@ def socios_bloqueados(request):
 
 
 @api_view(['GET'])
+@permission_classes([IsAuthenticated, ManejaDinero])
 def resumen_tesorero(request):
     """
     Resumen financiero por semana para el Tesorero.
@@ -126,8 +132,9 @@ def resumen_tesorero(request):
     from taxiasiste.moviles.models import Movil
 
     hoy = timezone.now().date()
-    periodo_str = request.query_params.get('periodo') or (hoy - timedelta(days=hoy.weekday())).isoformat()
-    periodo_date = date.fromisoformat(periodo_str)
+    periodo_date = (campos.dato(request.query_params, 'periodo', campos.fecha_iso)
+                    or hoy - timedelta(days=hoy.weekday()))
+    periodo_str = periodo_date.isoformat()
 
     # Todos los móviles con su socio (sin filtrar por estado)
     moviles = (
@@ -200,6 +207,7 @@ def resumen_tesorero(request):
 
 
 @api_view(['POST'])
+@permission_classes([IsAuthenticated, ManejaDinero])
 def cerrar_semana(request):
     """
     Cierra la semana de cobranza: las cuotas ya marcadas PAGADO quedan tal
@@ -215,12 +223,11 @@ def cerrar_semana(request):
     from taxiasiste.moviles.models import Movil
     from taxiasiste.utils.oracle_seq import nextval
 
-    periodo_str = request.data.get('periodo')
-    tarifa = request.data.get('tarifa')
-    if not periodo_str or not tarifa:
+    periodo_date = campos.dato(request.data, 'periodo', campos.fecha_iso)
+    tarifa = campos.dato(request.data, 'tarifa', campos.monto)
+    if not periodo_date or not tarifa:
         return Response({'error': 'periodo y tarifa son requeridos.'}, status=400)
-
-    periodo_date = date.fromisoformat(periodo_str)
+    periodo_str = periodo_date.isoformat()
     vencimiento = periodo_date + timedelta(days=6)
     hoy = timezone.now().date()
 
@@ -284,6 +291,7 @@ def cerrar_semana(request):
 
 
 @api_view(['POST'])
+@permission_classes([IsAuthenticated, ManejaDinero])
 def cerrar_periodo(request):
     """
     Marca como VENCIDO todas las cuotas PENDIENTE cuya fecha_vencimiento ya pasó
@@ -329,6 +337,7 @@ def cerrar_periodo(request):
 
 
 @api_view(['GET'])
+@permission_classes([IsAuthenticated, VeSocios])
 def cuotas_vencidas(request):
     """Cuotas sin pagar con fecha de vencimiento pasada."""
     hoy = timezone.now().date()

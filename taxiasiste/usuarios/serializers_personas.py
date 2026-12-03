@@ -5,6 +5,8 @@ from django.db import transaction
 from django.utils import timezone
 from rest_framework import serializers
 
+from taxiasiste.utils import campos
+
 from .models import Rol, Usuario
 from .passwords import generar_clave
 from .serializers import normalizar_telefono
@@ -17,6 +19,15 @@ class VehiculoNuevoSerializer(serializers.Serializer):
     modelo = serializers.CharField(max_length=50)
     anio = serializers.IntegerField(min_value=1980, max_value=timezone.localdate().year + 1, required=False, allow_null=True)
     color = serializers.CharField(max_length=30, required=False, allow_blank=True)
+
+    def validate_marca(self, valor):
+        return campos.alfanumerico(valor)
+
+    def validate_modelo(self, valor):
+        return campos.alfanumerico(valor)
+
+    def validate_color(self, valor):
+        return campos.solo_letras(valor) or ''
 
     def validate_patente(self, valor):
         from taxiasiste.moviles.models import Movil
@@ -47,9 +58,23 @@ class ConductorNuevoSerializer(serializers.Serializer):
         from taxiasiste.socios.models import Socio
 
         rut = normalizar_rut(valor)
-        if Socio.objects.filter(rut=rut).exists():
+        if Socio.objects.filter(rut__in=campos.variantes_rut(rut)).exists():
             raise serializers.ValidationError('Ya existe un socio con ese RUT.')
         return rut
+
+    def validate_nombre(self, valor):
+        return campos.nombre_persona(valor)
+
+    def validate_apellido(self, valor):
+        return campos.nombre_persona(valor)
+
+    def validate_direccion(self, valor):
+        return campos.direccion(valor) or ''
+
+    def validate_fecha_ingreso(self, valor):
+        if valor > timezone.localdate():
+            raise serializers.ValidationError('La fecha de ingreso no puede ser futura.')
+        return valor
 
     def validate_email(self, valor):
         return validar_correo_real(valor)
@@ -58,14 +83,16 @@ class ConductorNuevoSerializer(serializers.Serializer):
         return normalizar_telefono(valor)
 
     def validate_username(self, valor):
-        valor = valor.strip().lower()
+        valor = (campos.username(valor) if valor.strip() else '').lower()
         if valor and Usuario.objects.filter(username__iexact=valor).exists():
             raise serializers.ValidationError('Ese nombre de usuario ya existe.')
         return valor
 
     @staticmethod
     def _generar_username(nombre, apellido):
-        base = re.sub(r'[^a-z0-9]', '', f'{nombre[:1]}{apellido.split()[0]}'.lower()) or 'conductor'
+        base = re.sub(r'[^a-z0-9]', '', f'{nombre[:1]}{apellido.split()[0]}'.lower())[:25]
+        if len(base) < 3:
+            base = 'conductor'
         candidato, n = base, 1
         while Usuario.objects.filter(username__iexact=candidato).exists():
             n += 1

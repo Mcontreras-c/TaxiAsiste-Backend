@@ -3,12 +3,14 @@ from datetime import timedelta
 from django.utils import timezone
 from rest_framework import serializers, status
 from rest_framework.decorators import action
+from rest_framework.exceptions import PermissionDenied
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.viewsets import ModelViewSet, ReadOnlyModelViewSet
 
 from taxiasiste.reportes.auditoria import AuditaEdicion
 from taxiasiste.usuarios.confirmacion import RequiereConfirmacion
+from taxiasiste.usuarios.permissions import EsAdministrador, con_rol, rol_de
 
 from . import fila_logic
 from .models import FilaBase, Movil, UbicacionActual
@@ -28,8 +30,11 @@ class MovilViewSet(AuditaEdicion, ModelViewSet):
     def get_permissions(self):
         # Editar, bloquear o borrar un vehiculo exige confirmar la clave; las acciones
         # operativas (ubicacion, conectar, desconectar) no.
+        # La ficha del vehiculo (crear, editar, bloquear, borrar) es del Administrador.
+        if self.action == 'create':
+            return [IsAuthenticated(), EsAdministrador()]
         if self.action in ('update', 'partial_update', 'destroy'):
-            return super().get_permissions() + [RequiereConfirmacion()]
+            return [IsAuthenticated(), EsAdministrador(), RequiereConfirmacion()]
         return super().get_permissions()
 
     @action(detail=False, methods=['get'])
@@ -87,6 +92,22 @@ class MovilViewSet(AuditaEdicion, ModelViewSet):
 class FilaBaseViewSet(ModelViewSet):
     serializer_class = FilaBaseSerializer
 
+    def get_permissions(self):
+        if self.action in ('create', 'retirar'):
+            return [IsAuthenticated(), con_rol('Administrador', 'Central', 'Paletero', 'Conductor')()]
+        if self.action == 'llamar':
+            return [IsAuthenticated(), con_rol('Administrador', 'Central', 'Paletero')()]
+        if self.action in ('update', 'partial_update', 'destroy'):
+            return [IsAuthenticated(), EsAdministrador()]
+        return [IsAuthenticated()]  # confirmar valida ademas que el movil sea propio
+
+    def _exigir_movil_propio(self, movil):
+        """Un conductor solo mete o saca de la fila su propio movil."""
+        if rol_de(self.request) != 'Conductor':
+            return
+        if movil.socio.usuario_id != self.request.user.id_usuario:
+            raise PermissionDenied({'detail': 'Solo puedes operar tu propio móvil.'})
+
     def get_queryset(self):
         """
         En el listado, por defecto muestra solo los EN_ESPERA (?todos=1 para el
@@ -120,6 +141,7 @@ class FilaBaseViewSet(ModelViewSet):
         por doble-tap o reintentos de red en 'Entrar a la fila').
         """
         movil = serializer.validated_data['movil']
+        self._exigir_movil_propio(movil)
         ya_activo = FilaBase.objects.filter(movil=movil, estado__in=['EN_ESPERA', 'LLAMADO']).exists()
         if ya_activo:
             raise serializers.ValidationError({'detail': 'Este móvil ya está en la fila.'})
@@ -180,6 +202,7 @@ class FilaBaseViewSet(ModelViewSet):
     def retirar(self, request, pk=None):
         """Móvil sale de la base → estado RETIRADO."""
         entrada = self.get_object()
+        self._exigir_movil_propio(entrada.movil)
         if entrada.estado not in ('EN_ESPERA', 'LLAMADO'):
             return Response(
                 {'detail': f'No se puede retirar un móvil en estado {entrada.estado}.'},

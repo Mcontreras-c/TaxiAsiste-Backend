@@ -1,3 +1,4 @@
+import re
 from datetime import date
 
 from django.db.models import Sum
@@ -10,7 +11,8 @@ from rest_framework.viewsets import ModelViewSet
 from taxiasiste.reportes.auditoria import AuditaEdicion, registrar
 from taxiasiste.usuarios.bajas import BajaError, dar_de_baja_socio, reactivar_socio
 from taxiasiste.usuarios.confirmacion import RequiereConfirmacion
-from taxiasiste.usuarios.permissions import EsAdministrador
+from taxiasiste.usuarios.permissions import EsAdministrador, ManejaDinero, VeSocios
+from taxiasiste.utils import campos
 
 from .models import Bloqueo, Cuota, Socio, TesoreriaMovimiento
 from .serializers import BloqueoSerializer, CuotaSerializer, SocioSerializer, TesoreriaMovimientoSerializer
@@ -27,11 +29,13 @@ class SocioViewSet(AuditaEdicion, ModelViewSet):
     def get_permissions(self):
         if self.action in ('dar_de_baja', 'reactivar'):
             return [EsAdministrador(), RequiereConfirmacion()]
-        if self.action in ('update', 'partial_update', 'bloquear', 'desbloquear'):
-            return [IsAuthenticated(), RequiereConfirmacion()]
+        if self.action in ('update', 'partial_update'):
+            return [IsAuthenticated(), EsAdministrador(), RequiereConfirmacion()]
+        if self.action in ('bloquear', 'desbloquear'):
+            return [IsAuthenticated(), VeSocios(), RequiereConfirmacion()]
         if self.action == 'create':
             return [EsAdministrador()]  # el alta normal es POST /usuarios/crear_conductor/
-        return super().get_permissions()
+        return [IsAuthenticated(), VeSocios()]
 
     @action(detail=True, methods=['post'])
     def dar_de_baja(self, request, pk=None):
@@ -91,8 +95,10 @@ class SocioViewSet(AuditaEdicion, ModelViewSet):
         from taxiasiste.utils.oracle_seq import nextval
 
         socio = self.get_object()
-        motivo = (request.data.get('motivo') or '').strip() or 'Bloqueo manual'
+        motivo = campos.dato(request.data, 'motivo', campos.texto_libre, maximo=200) or 'Bloqueo manual'
         tipo_bloqueo = request.data.get('tipo_bloqueo') or 'DISCIPLINARIO'
+        if tipo_bloqueo not in ('DISCIPLINARIO', 'MANUAL', 'OTRO'):
+            return Response({'detail': 'Tipo de bloqueo inválido.'}, status=400)
         hoy = timezone.now().date()
 
         ya_bloqueado = Bloqueo.objects.filter(socio=socio, activo=1).exists()
@@ -135,10 +141,21 @@ class CuotaViewSet(ModelViewSet):
     queryset = Cuota.objects.select_related('socio').order_by('-periodo')
     serializer_class = CuotaSerializer
 
+    def get_permissions(self):
+        lectura = self.action in ('list', 'retrieve')
+        return [IsAuthenticated(), VeSocios() if lectura else ManejaDinero()]
+
 
 class BloqueoViewSet(ModelViewSet):
     queryset = Bloqueo.objects.select_related('socio', 'usuario_registra').order_by('-fecha_inicio')
     serializer_class = BloqueoSerializer
+
+    def get_permissions(self):
+        lectura = self.action in ('list', 'retrieve')
+        return [IsAuthenticated(), VeSocios() if lectura else EsAdministrador()]
+
+    def perform_create(self, serializer):
+        serializer.save(usuario_registra=self.request.user)
 
 
 class TesoreriaMovimientoViewSet(ModelViewSet):
@@ -146,6 +163,14 @@ class TesoreriaMovimientoViewSet(ModelViewSet):
         'usuario_registra', 'cuota'
     ).order_by('-fecha')
     serializer_class = TesoreriaMovimientoSerializer
+
+    def get_permissions(self):
+        # Corregir o borrar un movimiento ya registrado queda solo para el Administrador.
+        solo_admin = self.action in ('update', 'partial_update', 'destroy')
+        return [IsAuthenticated(), EsAdministrador() if solo_admin else ManejaDinero()]
+
+    def perform_create(self, serializer):
+        serializer.save(usuario_registra=self.request.user)
 
     @action(detail=False, methods=['get'])
     def balance(self, request):
@@ -172,6 +197,8 @@ class TesoreriaMovimientoViewSet(ModelViewSet):
         import calendar
 
         mes_str = request.query_params.get('mes') or timezone.now().strftime('%Y-%m')
+        if not re.fullmatch(r'20\d{2}-(0[1-9]|1[0-2])', mes_str):
+            return Response({'detail': 'Mes inválido (use AAAA-MM).'}, status=400)
         anio, mes = (int(x) for x in mes_str.split('-'))
         primer_dia = date(anio, mes, 1)
         ultimo_dia = date(anio, mes, calendar.monthrange(anio, mes)[1])
@@ -205,19 +232,20 @@ class TesoreriaMovimientoViewSet(ModelViewSet):
         """
         from taxiasiste.utils.oracle_seq import nextval
 
-        id_socio = request.data.get('id_socio')
-        monto    = request.data.get('monto')
-        periodo_str = request.data.get('periodo')  # YYYY-MM-DD (lunes)
+        id_socio = campos.dato(request.data, 'id_socio', campos.entero_positivo)
+        monto = campos.dato(request.data, 'monto', campos.monto)
+        periodo = campos.dato(request.data, 'periodo', campos.fecha_iso)  # lunes de la semana
 
-        if not id_socio or not monto or not periodo_str:
+        if not id_socio or not monto or not periodo:
             return Response({'error': 'id_socio, monto y periodo son requeridos.'}, status=400)
+        periodo_str = periodo.isoformat()
 
         try:
             socio = Socio.objects.get(pk=id_socio)
         except Socio.DoesNotExist:
             return Response({'error': 'Socio no encontrado.'}, status=404)
 
-        periodo_date = date.fromisoformat(periodo_str)
+        periodo_date = periodo
         # Vencimiento: fin de esa semana (domingo)
         vencimiento = periodo_date + timezone.timedelta(days=6)
 
@@ -268,7 +296,7 @@ class TesoreriaMovimientoViewSet(ModelViewSet):
         """
         from taxiasiste.utils.oracle_seq import nextval
 
-        id_socio = request.data.get('id_socio')
+        id_socio = campos.dato(request.data, 'id_socio', campos.entero_positivo)
         if not id_socio:
             return Response({'error': 'id_socio es requerido.'}, status=400)
 
@@ -330,8 +358,8 @@ class TesoreriaMovimientoViewSet(ModelViewSet):
     @action(detail=False, methods=['post'])
     def registrar_pago_cuota(self, request):
         """Marca una cuota como PAGADA y crea el movimiento de ingreso."""
-        id_cuota = request.data.get('id_cuota')
-        observacion = request.data.get('observacion', '')
+        id_cuota = campos.dato(request.data, 'id_cuota', campos.entero_positivo, requerido=True)
+        observacion = campos.dato(request.data, 'observacion', campos.texto_libre, maximo=300)
         try:
             cuota = Cuota.objects.get(pk=id_cuota)
         except Cuota.DoesNotExist:

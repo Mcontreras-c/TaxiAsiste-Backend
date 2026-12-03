@@ -309,10 +309,11 @@ def test_llamar_de_nuevo_reinicia_el_plazo_de_confirmacion(autenticar, entrar, c
 @pytest.mark.django_db
 def test_el_listado_informa_los_segundos_que_quedan(autenticar, entrar, crear_usuario):
     _, _, entrada = entrar(1)
+    # El usuario se crea antes: cifrar su clave es lento y descontaria segundos del margen.
+    cliente = autenticar(crear_usuario('paletero_lista', rol_nombre='Paletero'))
     llamar_hace(entrada, segundos=60)
-    paletero = crear_usuario('paletero_lista', rol_nombre='Paletero')
 
-    datos = autenticar(paletero).get('/api/fila-base/?todos=1').data
+    datos = cliente.get('/api/fila-base/?todos=1').data
 
     fila = next(e for e in datos if e['id_fila'] == entrada.id_fila)
     assert 118 <= fila['segundos_restantes'] <= 120

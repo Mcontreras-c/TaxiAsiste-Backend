@@ -80,7 +80,8 @@ def test_usuario_dado_de_baja_no_puede_iniciar_sesion(autenticar, admin, crear_u
 
     resp = api_client.post('/api/login/', {'username': 'login_baja', 'password': 'Clave2026!'}, format='json')
 
-    assert resp.status_code == 403
+    assert resp.status_code == 401
+    assert resp.data == {'detail': 'Credenciales incorrectas.'}
 
 
 @pytest.mark.django_db

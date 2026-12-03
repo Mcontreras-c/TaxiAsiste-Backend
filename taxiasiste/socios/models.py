@@ -1,5 +1,7 @@
 from django.db import models
 
+from taxiasiste.utils.campos import formatear_rut
+
 from taxiasiste.utils.oracle_seq import nextval
 
 
@@ -14,7 +16,7 @@ class Socio(models.Model):
         related_name='socio',
         db_comment='FK opcional — solo si el socio tiene login',
     )
-    rut = models.CharField(unique=True, max_length=12, db_comment='Formato: 12345678-9')
+    rut = models.CharField(unique=True, max_length=12, db_comment='Sin puntos ni guion: 123456785')
     nombre = models.CharField(max_length=100)
     apellido = models.CharField(max_length=100)
     telefono = models.CharField(max_length=20, blank=True, null=True)
@@ -38,7 +40,7 @@ class Socio(models.Model):
         super().save(*args, **kwargs)
 
     def __str__(self):
-        return f'{self.nombre} {self.apellido} ({self.rut})'
+        return f'{self.nombre} {self.apellido} ({formatear_rut(self.rut)})'
 
 
 class Cuota(models.Model):
