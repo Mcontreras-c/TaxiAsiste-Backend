@@ -1,5 +1,7 @@
+import logging
 import os
 
+from django.core.files.storage import default_storage
 from django.http import FileResponse
 from rest_framework.decorators import action
 from rest_framework.exceptions import NotFound
@@ -11,6 +13,18 @@ from taxiasiste.usuarios.permissions import ManejaAgenda
 
 from .models import DocumentoAgenda, EventoAgenda
 from .serializers import DocumentoAgendaSerializer, EventoAgendaSerializer
+
+logger = logging.getLogger(__name__)
+
+
+def _borrar_archivo(nombre):
+    """Quita del disco un archivo que ya ningun documento usa. Si el disco falla, se anota y se sigue."""
+    if not nombre or DocumentoAgenda.objects.filter(archivo=nombre).exists():
+        return
+    try:
+        default_storage.delete(nombre)
+    except OSError:
+        logger.exception('No se pudo borrar el archivo %s', nombre)
 
 
 class EventoAgendaViewSet(ModelViewSet):
@@ -32,6 +46,18 @@ class DocumentoAgendaViewSet(ModelViewSet):
 
     def perform_create(self, serializer):
         serializer.save(usuario_subio=self.request.user)
+
+    def perform_update(self, serializer):
+        anterior = serializer.instance.archivo.name
+        documento = serializer.save()
+        if documento.archivo.name != anterior:
+            _borrar_archivo(anterior)
+
+    def perform_destroy(self, instance):
+        # Primero el registro: si algo falla ahi, el archivo sigue disponible.
+        nombre = instance.archivo.name
+        instance.delete()
+        _borrar_archivo(nombre)
 
     @action(detail=True, methods=['get'])
     def descargar(self, request, pk=None):

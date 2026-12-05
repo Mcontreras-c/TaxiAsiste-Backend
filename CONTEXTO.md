@@ -525,8 +525,9 @@ Pendiente de infraestructura: HTTPS y `limit_req` en nginx o un servicio tipo Cl
   `DEBUG=False` y `ALLOWED_HOSTS`). Los errores 500 se imprimen en la consola (`LOGGING` en settings).
   `/admin/` y `/api/docs/` solo aparecen con `DEBUG=True`.
 - Pendiente (tanda 3): "olvidé mi clave" con confirmación, dependencias y su revisión en la CI, HTTPS.
-- Observado y sin resolver: borrar una cuota ya pagada responde error 500 (la base lo impide por su
-  movimiento de caja), y borrar un documento no elimina su archivo del disco.
+- Borrados corregidos: una cuota con movimiento de caja responde 409 con la explicación (antes error
+  500); eliminar un documento o reemplazar su archivo borra el archivo anterior del disco. Los archivos de
+  documentos eliminados antes de este cambio siguen en `media/documentos_agenda/`.
 
 ## Antes de subir al servidor
 

@@ -4,6 +4,7 @@ from datetime import date
 from django.db.models import Sum
 from django.utils import timezone
 from rest_framework.decorators import action
+from rest_framework.exceptions import APIException
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.viewsets import ModelViewSet
@@ -16,6 +17,11 @@ from taxiasiste.utils import campos
 
 from .models import Bloqueo, Cuota, Socio, TesoreriaMovimiento
 from .serializers import BloqueoSerializer, CuotaSerializer, SocioSerializer, TesoreriaMovimientoSerializer
+
+
+class CuotaConMovimiento(APIException):
+    status_code = 409
+    default_detail = 'No se puede eliminar la cuota: tiene un movimiento de caja asociado.'
 
 
 def _detalle_cuota(cuota):
@@ -174,6 +180,9 @@ class CuotaViewSet(ModelViewSet):
                   detalle=f'{antes} → {_detalle_cuota(cuota)}')
 
     def perform_destroy(self, instance):
+        # El movimiento de caja apunta a la cuota: la base no deja borrarla, y el pago quedaria sin respaldo.
+        if instance.movimientos.exists():
+            raise CuotaConMovimiento()
         pk, estado, detalle = instance.pk, instance.estado_pago, _detalle_cuota(instance)
         instance.delete()
         registrar(self.request, 'CUOTA', pk, 'CUOTA_ELIMINADA', anterior=estado, detalle=detalle)
