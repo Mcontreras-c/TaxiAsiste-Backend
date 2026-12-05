@@ -207,6 +207,14 @@ SIMPLE_JWT = {
     # deliberada, no un hot path con carreras.
 }
 
+# Con DEBUG apagado Django no imprime los errores 500: sin esto fallarian en silencio.
+LOGGING = {
+    'version': 1,
+    'disable_existing_loggers': False,
+    'handlers': {'consola': {'class': 'logging.StreamHandler'}},
+    'loggers': {'django.request': {'handlers': ['consola'], 'level': 'ERROR', 'propagate': False}},
+}
+
 SPECTACULAR_SETTINGS = {
     'TITLE': 'TaxiAsiste API',
     'VERSION': '1.0.0',

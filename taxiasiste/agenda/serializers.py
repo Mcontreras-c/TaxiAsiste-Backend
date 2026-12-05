@@ -1,3 +1,5 @@
+import os
+
 from django.utils import timezone
 from rest_framework import serializers
 
@@ -48,6 +50,8 @@ class DocumentoAgendaSerializer(campos.ReglasCamposMixin, serializers.ModelSeria
     reglas = {'nombre': lambda v: campos.texto_libre(v, 200), 'categoria': lambda v: campos.texto_libre(v, 50)}
     usuario_subio_nombre = serializers.CharField(source='usuario_subio.username', read_only=True)
     fecha_subida = serializers.DateTimeField(required=False, default=timezone.now)
+    # No se entrega la ruta del archivo: se descarga con sesion por /documentos-agenda/{id}/descargar/.
+    nombre_archivo = serializers.SerializerMethodField()
 
     class Meta:
         model = DocumentoAgenda
@@ -55,6 +59,7 @@ class DocumentoAgendaSerializer(campos.ReglasCamposMixin, serializers.ModelSeria
             'id_documento',
             'nombre',
             'archivo',
+            'nombre_archivo',
             'categoria',
             'usuario_subio',
             'usuario_subio_nombre',
@@ -62,6 +67,10 @@ class DocumentoAgendaSerializer(campos.ReglasCamposMixin, serializers.ModelSeria
             'tamano_bytes',
         ]
         read_only_fields = ['id_documento', 'usuario_subio', 'fecha_subida', 'tamano_bytes']
+        extra_kwargs = {'archivo': {'write_only': True}}
+
+    def get_nombre_archivo(self, obj):
+        return os.path.basename(obj.archivo.name) if obj.archivo else ''
 
     def validate_archivo(self, archivo):
         extension = archivo.name.rsplit('.', 1)[-1].lower() if '.' in archivo.name else ''

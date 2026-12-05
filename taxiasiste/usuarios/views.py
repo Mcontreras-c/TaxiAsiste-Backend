@@ -101,7 +101,7 @@ class UsuarioViewSet(AuditaEdicion, ModelViewSet):
         return Response({
             'usuario': UsuarioSerializer(usuario).data,
             'socio': SocioSerializer(socio).data,
-            'movil': MovilSerializer(movil).data,
+            'movil': MovilSerializer(movil, context={'request': request}).data,
             'correo_enviado': correo_enviado,
         }, status=201)
 
@@ -314,7 +314,7 @@ class UsuarioViewSet(AuditaEdicion, ModelViewSet):
 
         return Response({
             'socio':          SocioSerializer(socio).data,
-            'movil':          MovilSerializer(movil).data if movil else None,
+            'movil':          MovilSerializer(movil, context={'request': request}).data if movil else None,
             'solicitudes_hoy': SolicitudListSerializer(solicitudes_hoy, many=True, context={'request': request}).data,
             'cuotas':         CuotaSerializer(cuotas, many=True).data,
             'fecha':          hoy.isoformat(),

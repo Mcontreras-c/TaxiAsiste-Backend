@@ -41,7 +41,7 @@ class MovilViewSet(AuditaEdicion, ModelViewSet):
     def disponibles(self, request):
         """Lista móviles con estado DISPONIBLE."""
         qs = self.queryset.filter(estado_operativo='DISPONIBLE')
-        return Response(MovilSerializer(qs, many=True).data)
+        return Response(self.get_serializer(qs, many=True).data)
 
     @action(detail=True, methods=['post'])
     def ubicacion(self, request, pk=None):
@@ -54,7 +54,7 @@ class MovilViewSet(AuditaEdicion, ModelViewSet):
             movil=movil,
             defaults={**serializer.validated_data, 'actualizado_en': timezone.now()},
         )
-        return Response(MovilSerializer(movil).data, status=status.HTTP_200_OK)
+        return Response(self.get_serializer(movil).data, status=status.HTTP_200_OK)
 
     @action(detail=True, methods=['post'])
     def desconectar(self, request, pk=None):
@@ -62,7 +62,7 @@ class MovilViewSet(AuditaEdicion, ModelViewSet):
         movil = self.get_object()
         movil.estado_operativo = 'INACTIVO'
         movil.save(update_fields=['estado_operativo'])
-        return Response(MovilSerializer(movil).data, status=status.HTTP_200_OK)
+        return Response(self.get_serializer(movil).data, status=status.HTTP_200_OK)
 
     @action(detail=True, methods=['post'])
     def conectar(self, request, pk=None):
@@ -86,7 +86,7 @@ class MovilViewSet(AuditaEdicion, ModelViewSet):
         else:
             movil.estado_operativo = 'EN_SERVICIO'
         movil.save(update_fields=['estado_operativo'])
-        return Response(MovilSerializer(movil).data, status=status.HTTP_200_OK)
+        return Response(self.get_serializer(movil).data, status=status.HTTP_200_OK)
 
 
 class FilaBaseViewSet(ModelViewSet):
@@ -167,7 +167,7 @@ class FilaBaseViewSet(ModelViewSet):
         entrada.fecha_llamado = timezone.now()
         entrada.confirmado_en = None  # un llamado nuevo empieza sin confirmar (parte el plazo de "Voy")
         entrada.save(update_fields=['estado', 'fecha_llamado', 'confirmado_en'])
-        return Response(FilaBaseSerializer(entrada).data)
+        return Response(self.get_serializer(entrada).data)
 
     @action(detail=True, methods=['post'])
     def confirmar(self, request, pk=None):
@@ -196,7 +196,7 @@ class FilaBaseViewSet(ModelViewSet):
                 {'detail': 'Este móvil no está llamado.'},
                 status=status.HTTP_400_BAD_REQUEST,
             )
-        return Response(FilaBaseSerializer(entrada).data)
+        return Response(self.get_serializer(entrada).data)
 
     @action(detail=True, methods=['post'])
     def retirar(self, request, pk=None):
@@ -211,7 +211,7 @@ class FilaBaseViewSet(ModelViewSet):
         entrada.estado = 'RETIRADO'
         entrada.fecha_salida = timezone.now()
         entrada.save(update_fields=['estado', 'fecha_salida'])
-        return Response(FilaBaseSerializer(entrada).data)
+        return Response(self.get_serializer(entrada).data)
 
 
 class UbicacionActualViewSet(ReadOnlyModelViewSet):
@@ -221,6 +221,12 @@ class UbicacionActualViewSet(ReadOnlyModelViewSet):
     mapa); el conductor reporta/borra su propia posicion via /mia/.
     """
     serializer_class = UbicacionActualSerializer
+
+    def get_permissions(self):
+        # El mapa de la flota: quien despacha y los conductores. 'mia' es la posicion propia.
+        if self.action == 'mia':
+            return [IsAuthenticated()]
+        return [IsAuthenticated(), con_rol('Administrador', 'Central', 'Conductor')()]
 
     def get_queryset(self):
         """Solo moviles que reportaron posicion en los ultimos SEGUNDOS_ONLINE (online)."""

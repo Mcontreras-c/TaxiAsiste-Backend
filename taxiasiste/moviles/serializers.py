@@ -37,17 +37,31 @@ class RoundingDecimalField(serializers.DecimalField):
 
 
 ROLES_SIN_DATOS_PERSONALES = ('Conductor', 'Paletero')
+# El telefono del socio, a quien despacha o administra socios; la posicion del vehiculo, solo a quien despacha.
+ROLES_CON_TELEFONO = ('Administrador', 'Central', 'Tesorero', 'Secretario')
+ROLES_CON_UBICACION = ('Administrador', 'Central')
 
 
-def _solo_nombre_si_no_es_personal(serializer, socio, datos):
-    """Conductor y Paletero no ven el RUT ni el telefono de otros socios."""
+def _proteger_socio(serializer, socio, datos):
+    """
+    Lo personal de un socio, solo a quien lo necesita (lo propio se entrega siempre):
+    - RUT: no lo ven Conductor ni Paletero.
+    - Telefono: Administrador, Central, Tesorero y Secretario.
+    - Posicion: Administrador y Central. La flota del mapa del conductor sale de /ubicaciones/.
+    Sin saber quien mira (falta context={'request': ...}) no se entrega nada de eso.
+    """
     request = serializer.context.get('request')
-    if request is None or rol_de(request) not in ROLES_SIN_DATOS_PERSONALES:
+    if request is not None and socio.usuario_id == request.user.id_usuario:
         return datos
-    if socio.usuario_id != request.user.id_usuario:
+    rol = rol_de(request) if request is not None else None
+    if (rol is None or rol in ROLES_SIN_DATOS_PERSONALES) and 'socio_nombre' in datos:
         datos['socio_nombre'] = f'{socio.nombre} {socio.apellido}'
-        if 'socio_telefono' in datos:
-            datos['socio_telefono'] = None
+    if rol not in ROLES_CON_TELEFONO and 'socio_telefono' in datos:
+        datos['socio_telefono'] = None
+    if rol not in ROLES_CON_UBICACION:
+        for campo in ('lat', 'lng'):
+            if campo in datos:
+                datos[campo] = None
     return datos
 
 
@@ -107,7 +121,7 @@ class MovilSerializer(campos.ReglasCamposMixin, serializers.ModelSerializer):
         except UbicacionActual.DoesNotExist:
             data['lat'] = None
             data['lng'] = None
-        return _solo_nombre_si_no_es_personal(self, instance.socio, data)
+        return _proteger_socio(self, instance.socio, data)
 
 
 class FilaBaseSerializer(serializers.ModelSerializer):
@@ -144,7 +158,7 @@ class FilaBaseSerializer(serializers.ModelSerializer):
         ]
 
     def to_representation(self, instance):
-        return _solo_nombre_si_no_es_personal(self, instance.movil.socio, super().to_representation(instance))
+        return _proteger_socio(self, instance.movil.socio, super().to_representation(instance))
 
     def get_confirmado(self, obj):
         return obj.confirmado_en is not None

@@ -493,11 +493,8 @@ CHECK entidad_tipo IN ('SOLICITUD','BLOQUEO','CUOTA','MOVIL',
 **Al recibir estos cambios, en cada base (local, servidor):** respaldar y correr
 `scripts/migrar_rut_telefono_postgres.sql`.
 
-**En el servidor, además:** `NUM_PROXIES=1` (detrás de nginx; sin esto todos comparten un solo límite
-y el historial anota la IP del proxy), `ALLOWED_HOSTS` con la IP o dominio (**obligatorio** con `DEBUG`
-apagado), `PANEL_WEB_URL` (sin ella los correos salen sin enlace al panel) y `DEBUG=False`.
-Pendiente de infraestructura: HTTPS, `limit_req` en nginx o un servicio tipo Cloudflare contra DDoS,
-y proteger los archivos de `media/`.
+**En el servidor:** ver "Antes de subir al servidor", al final.
+Pendiente de infraestructura: HTTPS y `limit_req` en nginx o un servicio tipo Cloudflare contra DDoS.
 
 ## OWASP tanda 1 (diciembre 2026)
 
@@ -514,5 +511,37 @@ y proteger los archivos de `media/`.
 - **Historial (A09):** ingresos fallidos, pausados y rechazados; pagos, cuotas, movimientos de caja y
   cierres. La IP sale de `X-Forwarded-For` solo si `NUM_PROXIES` > 0. La base real solo admite los
   `entidad_tipo` de `chk_hist_entidad`: los movimientos y cierres se anotan en la cuenta de quien los hizo.
-- Pendiente: ubicación de los móviles solo a quien la necesita, documentos solo con sesión y `DEBUG`
-  apagado (tanda 2); "olvidé mi clave" con confirmación, dependencias y CI, HTTPS (tanda 3).
+
+## OWASP tanda 2 (diciembre 2026)
+
+- **Móviles (A01):** `_proteger_socio` (`moviles/serializers.py`). Posición en `/api/moviles/`: solo
+  Administrador y Central. Teléfono del socio: además Tesorero y Secretario. Lo propio se entrega siempre.
+  `/api/ubicaciones/` (mapa de la flota): Administrador, Central y Conductor. **Todo serializer de
+  móviles o de la fila debe recibir `context` con el request** (usar `self.get_serializer`).
+- **Documentos (A01):** `media/` no se publica. Se leen solo por
+  `GET /api/documentos-agenda/{id}/descargar/` (Administrador y Secretario); la API ya no entrega la
+  ruta del archivo, solo `nombre_archivo`. La web y el servidor se suben juntos.
+- **Depuración (A05):** apagada también en los equipos (`preparar_equipo.ps1` crea el `.env` con
+  `DEBUG=False` y `ALLOWED_HOSTS`). Los errores 500 se imprimen en la consola (`LOGGING` en settings).
+  `/admin/` y `/api/docs/` solo aparecen con `DEBUG=True`.
+- Pendiente (tanda 3): "olvidé mi clave" con confirmación, dependencias y su revisión en la CI, HTTPS.
+- Observado y sin resolver: borrar una cuota ya pagada responde error 500 (la base lo impide por su
+  movimiento de caja), y borrar un documento no elimina su archivo del disco.
+
+## Antes de subir al servidor
+
+1. Respaldar la base y correr, si aún no están, `scripts/migrar_cotizaciones_postgres.sql` y
+   `scripts/migrar_rut_telefono_postgres.sql` (se pueden repetir sin daño).
+2. En el `.env` del servidor:
+   - `ALLOWED_HOSTS=TU_DOMINIO_O_IP,localhost,127.0.0.1` (**obligatorio**: sin esto responde error 400)
+   - `PANEL_WEB_URL=` la dirección del panel (sin ella los correos salen sin enlace)
+   - `NUM_PROXIES=1`
+   - `DEBUG=False`
+3. En nginx: **quitar el bloque `location /media/`** (si queda, los documentos se siguen descargando sin
+   sesión) y confirmar que la API reenvía `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`.
+4. Subir el servidor y **volver a compilar la web** (`npm ci` y `npm run build`) en la misma pasada.
+5. Reiniciar el servicio de Django y recargar nginx.
+6. Comprobar: se puede ingresar; en Agenda se descarga un documento; abrir sin sesión
+   `/media/documentos_agenda/NOMBRE_DEL_ARCHIVO` no entrega el archivo.
+7. Si la clave de ejemplo antigua se usó en alguna cuenta del servidor, cambiarla (sigue en el historial de Git).
+8. Antes de generar el APK del servidor, revisar la dirección del perfil `preview` en `eas.json` (app).

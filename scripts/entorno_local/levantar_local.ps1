@@ -874,6 +874,11 @@ $cfg = Get-NetIPConfiguration | Where-Object { $_.IPv4DefaultGateway -and $_.Net
 
 
 if ($cfg) { $ip = ($cfg.IPv4Address | Select-Object -First 1).IPAddress }
+# Con DEBUG apagado la API solo responde por las direcciones de ALLOWED_HOSTS.
+$envApi = @(Get-Content (Join-Path $Back '.env'))
+if ($ip -and -not ($envApi -match '^DEBUG=True') -and -not ([string]($envApi -match '^ALLOWED_HOSTS=')).Contains($ip)) {
+    Aviso "La IP de este equipo ($ip) no esta en ALLOWED_HOSTS del .env del backend: un celular por Wi-Fi no podra conectarse. Agregala y reinicia el backend."
+}
 
 
 
@@ -921,7 +926,7 @@ Write-Host ' Panel web ........ http://localhost:5173'
 
 
 
-Write-Host ' API .............. http://localhost:8000/api/   (documentacion: http://localhost:8000/api/docs/)'
+Write-Host ' API .............. http://localhost:8000/api/   (/api/docs/ solo con DEBUG=True)'
 
 
 

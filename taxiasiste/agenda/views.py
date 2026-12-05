@@ -1,3 +1,8 @@
+import os
+
+from django.http import FileResponse
+from rest_framework.decorators import action
+from rest_framework.exceptions import NotFound
 from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.viewsets import ModelViewSet
@@ -27,3 +32,18 @@ class DocumentoAgendaViewSet(ModelViewSet):
 
     def perform_create(self, serializer):
         serializer.save(usuario_subio=self.request.user)
+
+    @action(detail=True, methods=['get'])
+    def descargar(self, request, pk=None):
+        """
+        Unica via para leer un documento: con sesion y con los mismos roles que lo administran.
+        La carpeta media/ no se publica (ni aqui ni en nginx).
+        """
+        archivo = self.get_object().archivo
+        try:
+            contenido = archivo.open('rb')
+        except (FileNotFoundError, ValueError):
+            raise NotFound({'detail': 'El archivo de este documento no está en el servidor.'})
+        respuesta = FileResponse(contenido, as_attachment=True, filename=os.path.basename(archivo.name))
+        respuesta['Cache-Control'] = 'private, no-store'
+        return respuesta
