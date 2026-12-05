@@ -1,11 +1,14 @@
 """
 Registro de quien hizo que (HISTORIAL_EVENTOS) para las acciones sensibles de
-administracion: altas, ediciones, bajas, bloqueos, claves y confirmaciones fallidas.
+administracion (altas, ediciones, bajas, bloqueos, claves), el dinero (pagos, movimientos y
+cierres) y los ingresos o confirmaciones fallidos.
 
 Nunca guarda contrasenas ni claves. Un fallo al registrar no debe impedir la
 accion en si: se deja en el log del servidor y la operacion sigue.
 """
 import logging
+
+from rest_framework.settings import api_settings
 
 from .models import HistorialEvento
 
@@ -14,9 +17,18 @@ MAX_DETALLE = 500
 
 
 def ip_de(request):
-    """IP del cliente (nginx la pasa en X-Forwarded-For)."""
+    """
+    IP del cliente. La cabecera X-Forwarded-For la puede escribir cualquiera: solo se cree lo que
+    agregaron los proxies propios (NUM_PROXIES, 1 con nginx), que va al final de la lista.
+    """
     reenviada = request.META.get('HTTP_X_FORWARDED_FOR', '')
-    return (reenviada.split(',')[0].strip() or request.META.get('REMOTE_ADDR') or None)
+    proxies = api_settings.NUM_PROXIES or 0
+    if proxies and reenviada:
+        cadena = [parte.strip() for parte in reenviada.split(',')]
+        ip = cadena[-min(proxies, len(cadena))]
+    else:
+        ip = request.META.get('REMOTE_ADDR')
+    return ip[:45] if ip else None
 
 
 def registrar(request, entidad_tipo, entidad_id, evento, anterior=None, nuevo=None, detalle=None):

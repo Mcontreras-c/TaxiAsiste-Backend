@@ -28,9 +28,10 @@ def eventos(tipo, id_, evento=None):
 
 
 @pytest.mark.django_db
-def test_crear_conductor_queda_registrado_con_quien_y_desde_donde(autenticar, admin):
+def test_crear_conductor_queda_registrado_con_quien_y_desde_donde(autenticar, admin, settings):
+    settings.REST_FRAMEWORK = {**settings.REST_FRAMEWORK, 'NUM_PROXIES': 1}  # como en el servidor, con nginx
     resp = autenticar(admin).post('/api/usuarios/crear_conductor/', DATOS_CONDUCTOR, format='json',
-                                  HTTP_X_FORWARDED_FOR='200.1.2.3, 10.0.0.1')
+                                  HTTP_X_FORWARDED_FOR='inventada, 200.1.2.3')
     assert resp.status_code == 201
 
     ev = eventos('USUARIO', resp.data['usuario']['id_usuario'], 'CONDUCTOR_CREADO').get()

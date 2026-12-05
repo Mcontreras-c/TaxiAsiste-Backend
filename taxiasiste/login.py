@@ -1,5 +1,6 @@
 import uuid
 
+from django.conf import settings
 from django.contrib.auth.hashers import check_password
 from django.utils import timezone
 from drf_spectacular.utils import OpenApiExample, extend_schema
@@ -10,8 +11,10 @@ from rest_framework.views import APIView
 from rest_framework_simplejwt.exceptions import TokenError
 from rest_framework_simplejwt.tokens import RefreshToken
 
+from taxiasiste.reportes.auditoria import registrar
 from taxiasiste.usuarios.emails import ROLES_APP_MOVIL
 from taxiasiste.usuarios.models import Usuario
+from taxiasiste.usuarios.sesiones import cerrar_sesiones
 from taxiasiste.utils.seguridad import (
     LimiteIngreso, ingreso_bloqueado, limpiar_fallos_ingreso, registrar_fallo_ingreso,
 )
@@ -36,6 +39,17 @@ def _credenciales_incorrectas():
     return Response({'detail': 'Credenciales incorrectas.'}, status=status.HTTP_401_UNAUTHORIZED)
 
 
+def _anotar_ingreso(request, usuario, evento, motivo):
+    """
+    Deja en el historial los ingresos rechazados. De una cuenta que no existe no se guarda lo
+    escrito: es habitual teclear la clave en el campo del usuario.
+    """
+    cliente = request.data.get('cliente')  # puede llegar cualquier cosa: una lista no sirve de llave
+    origen = {'app': 'app', 'web': 'panel web'}.get(cliente if isinstance(cliente, str) else None, 'origen no indicado')
+    cuenta = usuario.username if usuario else 'usuario que no existe'
+    registrar(request, 'USUARIO', usuario.pk if usuario else 0, evento, detalle=f'{cuenta} · {origen} · {motivo}')
+
+
 def _rol_permitido(rol, cliente):
     if cliente == 'app':
         return rol in ROLES_APP_MOVIL
@@ -54,7 +68,7 @@ class LoginView(APIView):
         examples=[
             OpenApiExample(
                 'Ejemplo',
-                value={'username': 'admin', 'password': 'Admin2026!'},
+                value={'username': 'usuario', 'password': 'tu-clave'},
                 request_only=True,
             )
         ],
@@ -83,12 +97,19 @@ class LoginView(APIView):
 
         usuario = Usuario.objects.select_related('rol').filter(username=username).first()
         if usuario is None or not check_password(password, usuario.password_hash):
-            registrar_fallo_ingreso(request, username)
+            fallos = registrar_fallo_ingreso(request, username)
+            _anotar_ingreso(request, usuario, 'INGRESO_FALLIDO',
+                            'contraseña incorrecta' if usuario else 'usuario desconocido')
+            # Se anota una sola vez, al llegar al tope: los intentos ya frenados no se registran.
+            if fallos == settings.LOGIN_MAX_INTENTOS:
+                _anotar_ingreso(request, usuario, 'INGRESO_PAUSADO', f'{fallos} intentos seguidos')
             return _credenciales_incorrectas()
         limpiar_fallos_ingreso(request, username)
 
         # Se rechaza antes de crear la sesion: asi tampoco se le cierra la que tenga abierta.
         if usuario.estado != 'ACTIVO' or not _rol_permitido(usuario.rol.nombre_rol, request.data.get('cliente')):
+            _anotar_ingreso(request, usuario, 'INGRESO_RECHAZADO',
+                            'cuenta no activa' if usuario.estado != 'ACTIVO' else 'su rol no usa esta aplicación')
             return _credenciales_incorrectas()
 
         # Sesion unica: este login invalida cualquier token emitido antes para
@@ -124,13 +145,12 @@ class LogoutSerializer(serializers.Serializer):
 
 class LogoutView(APIView):
     """
-    Invalida el refresh token del lado del servidor (blacklist) al cerrar
-    sesion. Sin esto, un logout solo borraba el token en el dispositivo —
-    el refresh seguia siendo valido en el backend hasta que expiraba solo
-    (hasta 1 dia), asi que un token filtrado/robado de un dispositivo con
-    sesion cerrada igual podia seguir usandose para pedir access tokens
-    nuevos.
+    Cierra la sesion en el servidor: deja sin efecto el access y el refresh token de esa sesion y
+    pone el refresh en la lista negra. Borrarlos solo en el dispositivo no basta: un token copiado
+    seguiria sirviendo hasta vencer solo.
     """
+    # Sin autenticacion: tambien debe poder salir quien ya tiene el access vencido.
+    authentication_classes = []
     permission_classes = [AllowAny]
 
     @extend_schema(request=LogoutSerializer)
@@ -140,7 +160,12 @@ class LogoutView(APIView):
             return Response({'detail': 'refresh es requerido.'}, status=status.HTTP_400_BAD_REQUEST)
 
         try:
-            RefreshToken(refresh).blacklist()
+            token = RefreshToken(refresh)
+            usuario = Usuario.objects.filter(pk=token.get('user_id')).first()
+            # Solo si ese token es de la sesion vigente: cerrar una sesion vieja no corta la nueva.
+            if usuario and usuario.sesion_actual == token.get('sid'):
+                cerrar_sesiones(usuario)
+            token.blacklist()
         except TokenError:
             # Ya vencido, ya en blacklist, o malformado -- el resultado que
             # le interesa al cliente (que ese token no sirva mas) ya se

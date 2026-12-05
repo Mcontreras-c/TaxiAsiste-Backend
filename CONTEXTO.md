@@ -370,7 +370,8 @@ README del Mobile.
   (si no, solo escucha en localhost y el emulador/celular de la app mobile no puede conectar)
 - Cuidado con lanzar el runserver dos veces (una manual + una de un agente/IA en background):
   quedan varios procesos python compitiendo por el puerto 8000 y confunde mucho al debuggear
-- ALLOWED_HOSTS = ['*'] en settings.py (dev only, para permitir conexiones del emulador/celular)
+- Con `DEBUG=True` la API acepta cualquier dirección (emulador, celular). Con `DEBUG` apagado solo las de
+  `ALLOWED_HOSTS` del `.env`; sin esa variable responde únicamente en el propio equipo.
 - Windows suele bloquear los puertos 8000 (Django) y 8081 (Metro/Expo de la app mobile) por
   firewall la primera vez — ver detalles y guia completa en el README.md del repo Mobile
 
@@ -492,6 +493,26 @@ CHECK entidad_tipo IN ('SOLICITUD','BLOQUEO','CUOTA','MOVIL',
 **Al recibir estos cambios, en cada base (local, servidor):** respaldar y correr
 `scripts/migrar_rut_telefono_postgres.sql`.
 
-**En el servidor, además:** `NUM_PROXIES=1` (detrás de nginx; sin esto todos comparten un solo límite),
-`ALLOWED_HOSTS` con la IP o dominio, y `DEBUG=False`. Pendiente de infraestructura: HTTPS,
-`limit_req` en nginx o un servicio tipo Cloudflare contra DDoS, y proteger los archivos de `media/`.
+**En el servidor, además:** `NUM_PROXIES=1` (detrás de nginx; sin esto todos comparten un solo límite
+y el historial anota la IP del proxy), `ALLOWED_HOSTS` con la IP o dominio (**obligatorio** con `DEBUG`
+apagado), `PANEL_WEB_URL` (sin ella los correos salen sin enlace al panel) y `DEBUG=False`.
+Pendiente de infraestructura: HTTPS, `limit_req` en nginx o un servicio tipo Cloudflare contra DDoS,
+y proteger los archivos de `media/`.
+
+## OWASP tanda 1 (diciembre 2026)
+
+- **Sesiones (A07):** cerrar sesión, cambiar la clave, resetearla, reenviar credenciales (si el correo
+  sale) y reactivar una cuenta anulan los tokens ya emitidos (`usuarios/sesiones.py`). Quien cambia su
+  clave vuelve a ingresar. No se anula vaciando `sesion_actual`: un valor vacío omite la comparación.
+  "Olvidé mi clave" no cierra sesiones (se resolverá junto con la confirmación por correo).
+- **Datos del pasajero (A01):** `proteger_pasajero` (`solicitudes/serializers.py`). Administrador y
+  Central ven todo; el Conductor ve nombre y origen, y el teléfono solo en un viaje suyo ya tomado,
+  nunca el RUT; el Paletero solo puede contar las pendientes. **Todo serializer de solicitudes debe
+  recibir `context` con el request**: sin él no entrega datos del pasajero.
+- **Configuración (A05):** sin clave de ejemplo ni IP fija en el código; dominios limitados con
+  `DEBUG` apagado.
+- **Historial (A09):** ingresos fallidos, pausados y rechazados; pagos, cuotas, movimientos de caja y
+  cierres. La IP sale de `X-Forwarded-For` solo si `NUM_PROXIES` > 0. La base real solo admite los
+  `entidad_tipo` de `chk_hist_entidad`: los movimientos y cierres se anotan en la cuenta de quien los hizo.
+- Pendiente: ubicación de los móviles solo a quien la necesita, documentos solo con sesión y `DEBUG`
+  apagado (tanda 2); "olvidé mi clave" con confirmación, dependencias y CI, HTTPS (tanda 3).

@@ -33,7 +33,8 @@ DEFAULT_FROM_EMAIL = config('DEFAULT_FROM_EMAIL', default='TaxiAsiste <noreply@t
 APK_DOWNLOAD_URL = config('APK_DOWNLOAD_URL', default='')
 
 # Direccion del panel web, para el correo de bienvenida del personal administrativo.
-PANEL_WEB_URL = config('PANEL_WEB_URL', default='http://45.236.130.233')
+# Sin valor, el correo sale sin enlace.
+PANEL_WEB_URL = config('PANEL_WEB_URL', default='')
 
 # Fila virtual (ver taxiasiste/moviles/fila_logic.py y el comando retirar_inactivos_fila).
 # Un movil EN_ESPERA que lleva mas de estos minutos sin reportar ubicacion sale de la fila.
@@ -41,8 +42,13 @@ FILA_INACTIVIDAD_MIN = config('FILA_INACTIVIDAD_MIN', default=5, cast=int)
 # Segundos que tiene un conductor llamado para pulsar "Voy" antes de pasar al final de la fila.
 FILA_LLAMADO_SEGUNDOS = config('FILA_LLAMADO_SEGUNDOS', default=180, cast=int)
 
-# En el servidor: ALLOWED_HOSTS=midominio.cl,45.236.130.233 en el .env.
-ALLOWED_HOSTS = config('ALLOWED_HOSTS', default='*').split(',')
+# Dominios o IP por los que responde la API, separados por coma. Con DEBUG apagado (servidor) hay
+# que indicarlos en el .env: ALLOWED_HOSTS=midominio.cl. Si faltan, solo responde en el propio equipo.
+ALLOWED_HOSTS = [
+    dominio.strip()
+    for dominio in config('ALLOWED_HOSTS', default='*' if DEBUG else 'localhost,127.0.0.1').split(',')
+    if dominio.strip()
+]
 
 INSTALLED_APPS = [
     'django.contrib.admin',

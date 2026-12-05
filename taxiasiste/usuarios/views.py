@@ -20,6 +20,7 @@ from .passwords import generar_clave
 from .permissions import EsAdministrador
 from .serializers import PerfilEditarSerializer, PerfilSerializer, RolSerializer, UsuarioSerializer
 from .serializers_personas import ConductorNuevoSerializer
+from .sesiones import cerrar_sesiones
 
 
 def _entregar_clave_temporal(id_usuario):
@@ -111,7 +112,7 @@ class UsuarioViewSet(AuditaEdicion, ModelViewSet):
 
     @action(detail=True, methods=['get'])
     def historial(self, request, pk=None):
-        """Quien hizo que sobre esta persona: su cuenta, su ficha de socio y sus vehiculos. Solo Administrador."""
+        """Quien hizo que sobre esta persona: su cuenta, su ficha, sus vehiculos y sus cuotas. Solo Administrador."""
         from django.db.models import Q
         from taxiasiste.reportes.models import HistorialEvento
         from taxiasiste.reportes.serializers import HistorialEventoSerializer
@@ -122,6 +123,7 @@ class UsuarioViewSet(AuditaEdicion, ModelViewSet):
         if socio:
             criterio |= Q(entidad_tipo='SOCIO', entidad_id=socio.pk)
             criterio |= Q(entidad_tipo='MOVIL', entidad_id__in=list(socio.moviles.values_list('pk', flat=True)))
+            criterio |= Q(entidad_tipo='CUOTA', entidad_id__in=list(socio.cuotas.values_list('pk', flat=True)))
         eventos = HistorialEvento.objects.select_related('usuario').filter(criterio).order_by('-fecha_hora')[:200]
         return Response(HistorialEventoSerializer(eventos, many=True).data)
 
@@ -199,7 +201,10 @@ class UsuarioViewSet(AuditaEdicion, ModelViewSet):
 
     @action(detail=False, methods=['post'])
     def cambiar_password(self, request):
-        """El usuario autenticado cambia su propia contraseña (pide la actual)."""
+        """
+        El usuario autenticado cambia su propia contraseña (pide la actual). Cierra la sesion
+        en todos los dispositivos, incluido este: hay que ingresar con la clave nueva.
+        """
         actual = request.data.get('password_actual', '')
         nueva = request.data.get('password_nueva', '')
 
@@ -213,7 +218,8 @@ class UsuarioViewSet(AuditaEdicion, ModelViewSet):
 
         usuario.password_hash = make_password(nueva)
         usuario.save(update_fields=['password_hash'])
-        return Response({'detail': 'Contraseña actualizada correctamente.'})
+        cerrar_sesiones(usuario)
+        return Response({'detail': 'Contraseña actualizada. Vuelve a ingresar con la nueva.'})
 
     @action(detail=True, methods=['post'])
     def resetear_password(self, request, pk=None):
@@ -223,6 +229,7 @@ class UsuarioViewSet(AuditaEdicion, ModelViewSet):
         usuario = self.get_object()
         usuario.password_hash = make_password(nueva)
         usuario.save(update_fields=['password_hash'])
+        cerrar_sesiones(usuario)
         registrar(request, 'USUARIO', usuario.pk, 'CLAVE_RESETEADA', detalle=usuario.username)
         return Response({'detail': f'Contraseña de {usuario.username} actualizada correctamente.'})
 
@@ -251,6 +258,7 @@ class UsuarioViewSet(AuditaEdicion, ModelViewSet):
                 {'detail': 'No se pudo enviar el correo. La clave no se modificó.'},
                 status=502,
             )
+        cerrar_sesiones(usuario)  # solo con el correo ya enviado: si no salio, nada cambia
         registrar(request, 'USUARIO', usuario.pk, 'CREDENCIALES_REENVIADAS', detalle=f'Enviadas a {usuario.email}')
         return Response({'detail': f'Credenciales enviadas a {usuario.email}.'})
 
@@ -307,7 +315,7 @@ class UsuarioViewSet(AuditaEdicion, ModelViewSet):
         return Response({
             'socio':          SocioSerializer(socio).data,
             'movil':          MovilSerializer(movil).data if movil else None,
-            'solicitudes_hoy': SolicitudListSerializer(solicitudes_hoy, many=True).data,
+            'solicitudes_hoy': SolicitudListSerializer(solicitudes_hoy, many=True, context={'request': request}).data,
             'cuotas':         CuotaSerializer(cuotas, many=True).data,
             'fecha':          hoy.isoformat(),
         })
