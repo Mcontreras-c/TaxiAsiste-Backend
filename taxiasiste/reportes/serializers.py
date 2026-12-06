@@ -4,7 +4,8 @@ from .models import HistorialEvento
 
 
 class HistorialEventoSerializer(serializers.ModelSerializer):
-    usuario_nombre = serializers.CharField(source='usuario.__str__', read_only=True)
+    # Un ingreso fallido no tiene autor: sin esto 'usuario_nombre' salia con texto interno de Python.
+    usuario_nombre = serializers.SerializerMethodField()
 
     class Meta:
         model = HistorialEvento
@@ -34,3 +35,6 @@ class HistorialEventoSerializer(serializers.ModelSerializer):
             'ip_origen',
             'fecha_hora',
         ]
+
+    def get_usuario_nombre(self, obj):
+        return str(obj.usuario) if obj.usuario else None

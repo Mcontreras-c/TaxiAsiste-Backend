@@ -33,7 +33,8 @@ DEFAULT_FROM_EMAIL = config('DEFAULT_FROM_EMAIL', default='TaxiAsiste <noreply@t
 APK_DOWNLOAD_URL = config('APK_DOWNLOAD_URL', default='')
 
 # Direccion del panel web, para el correo de bienvenida del personal administrativo.
-PANEL_WEB_URL = config('PANEL_WEB_URL', default='http://45.236.130.233')
+# Sin valor, el correo sale sin enlace.
+PANEL_WEB_URL = config('PANEL_WEB_URL', default='')
 
 # Fila virtual (ver taxiasiste/moviles/fila_logic.py y el comando retirar_inactivos_fila).
 # Un movil EN_ESPERA que lleva mas de estos minutos sin reportar ubicacion sale de la fila.
@@ -41,8 +42,13 @@ FILA_INACTIVIDAD_MIN = config('FILA_INACTIVIDAD_MIN', default=5, cast=int)
 # Segundos que tiene un conductor llamado para pulsar "Voy" antes de pasar al final de la fila.
 FILA_LLAMADO_SEGUNDOS = config('FILA_LLAMADO_SEGUNDOS', default=180, cast=int)
 
-# En el servidor: ALLOWED_HOSTS=midominio.cl,45.236.130.233 en el .env.
-ALLOWED_HOSTS = config('ALLOWED_HOSTS', default='*').split(',')
+# Dominios o IP por los que responde la API, separados por coma. Con DEBUG apagado (servidor) hay
+# que indicarlos en el .env: ALLOWED_HOSTS=midominio.cl. Si faltan, solo responde en el propio equipo.
+ALLOWED_HOSTS = [
+    dominio.strip()
+    for dominio in config('ALLOWED_HOSTS', default='*' if DEBUG else 'localhost,127.0.0.1').split(',')
+    if dominio.strip()
+]
 
 INSTALLED_APPS = [
     'django.contrib.admin',
@@ -167,6 +173,7 @@ REST_FRAMEWORK = {
         'user': config('LIMITE_USUARIO', default='900/min'),
         'ingreso': config('LIMITE_INGRESO', default='60/min'),
         'recuperacion': config('LIMITE_RECUPERACION', default='10/hour'),
+        'recuperacion_codigo': config('LIMITE_RECUPERACION_CODIGO', default='20/hour'),
         'mapas': config('LIMITE_MAPAS', default='120/min'),
     },
     # Proxies delante de Django (1 con nginx): sin esto el limite por IP se puede falsear
@@ -177,6 +184,15 @@ REST_FRAMEWORK = {
 # Claves erroneas seguidas (por usuario e IP) antes de frenar el ingreso, y por cuanto tiempo.
 LOGIN_MAX_INTENTOS = config('LOGIN_MAX_INTENTOS', default=5, cast=int)
 LOGIN_BLOQUEO_SEGUNDOS = config('LOGIN_BLOQUEO_SEGUNDOS', default=300, cast=int)
+
+# Recuperar la clave con el codigo que llega por correo (ver usuarios/recuperacion.py): el codigo vale
+# al menos RECUPERACION_MINUTOS (y nunca mas del doble); tras RECUPERACION_MAX_INTENTOS codigos erroneos
+# seguidos (por IP y correo) se frena el paso; a una cuenta no se le manda otro codigo antes de
+# RECUPERACION_ENVIO_SEGUNDOS.
+RECUPERACION_MINUTOS = config('RECUPERACION_MINUTOS', default=15, cast=int)
+RECUPERACION_MAX_INTENTOS = config('RECUPERACION_MAX_INTENTOS', default=5, cast=int)
+RECUPERACION_BLOQUEO_SEGUNDOS = config('RECUPERACION_BLOQUEO_SEGUNDOS', default=900, cast=int)
+RECUPERACION_ENVIO_SEGUNDOS = config('RECUPERACION_ENVIO_SEGUNDOS', default=120, cast=int)
 
 # Cuerpo de una peticion (sin contar archivos) y parte de un archivo que se mantiene en memoria.
 DATA_UPLOAD_MAX_MEMORY_SIZE = 1024 * 1024
@@ -205,6 +221,14 @@ SIMPLE_JWT = {
     # vida (1 dia) como antes -- el blacklist en si sigue activo para el
     # logout explicito (POST /api/logout/), que es una accion unica y
     # deliberada, no un hot path con carreras.
+}
+
+# Con DEBUG apagado Django no imprime los errores 500: sin esto fallarian en silencio.
+LOGGING = {
+    'version': 1,
+    'disable_existing_loggers': False,
+    'handlers': {'consola': {'class': 'logging.StreamHandler'}},
+    'loggers': {'django.request': {'handlers': ['consola'], 'level': 'ERROR', 'propagate': False}},
 }
 
 SPECTACULAR_SETTINGS = {

@@ -370,7 +370,8 @@ README del Mobile.
   (si no, solo escucha en localhost y el emulador/celular de la app mobile no puede conectar)
 - Cuidado con lanzar el runserver dos veces (una manual + una de un agente/IA en background):
   quedan varios procesos python compitiendo por el puerto 8000 y confunde mucho al debuggear
-- ALLOWED_HOSTS = ['*'] en settings.py (dev only, para permitir conexiones del emulador/celular)
+- Con `DEBUG=True` la API acepta cualquier dirección (emulador, celular). Con `DEBUG` apagado solo las de
+  `ALLOWED_HOSTS` del `.env`; sin esa variable responde únicamente en el propio equipo.
 - Windows suele bloquear los puertos 8000 (Django) y 8081 (Metro/Expo de la app mobile) por
   firewall la primera vez — ver detalles y guia completa en el README.md del repo Mobile
 
@@ -492,6 +493,139 @@ CHECK entidad_tipo IN ('SOLICITUD','BLOQUEO','CUOTA','MOVIL',
 **Al recibir estos cambios, en cada base (local, servidor):** respaldar y correr
 `scripts/migrar_rut_telefono_postgres.sql`.
 
-**En el servidor, además:** `NUM_PROXIES=1` (detrás de nginx; sin esto todos comparten un solo límite),
-`ALLOWED_HOSTS` con la IP o dominio, y `DEBUG=False`. Pendiente de infraestructura: HTTPS,
-`limit_req` en nginx o un servicio tipo Cloudflare contra DDoS, y proteger los archivos de `media/`.
+**En el servidor:** ver "Antes de subir al servidor", al final.
+Pendiente de infraestructura: HTTPS y `limit_req` en nginx o un servicio tipo Cloudflare contra DDoS.
+
+## OWASP tanda 1 (diciembre 2026)
+
+- **Sesiones (A07):** cerrar sesión, cambiar la clave, resetearla, reenviar credenciales (si el correo
+  sale) y reactivar una cuenta anulan los tokens ya emitidos (`usuarios/sesiones.py`). Quien cambia su
+  clave vuelve a ingresar. No se anula vaciando `sesion_actual`: un valor vacío omite la comparación.
+  Restablecer la clave con el código del correo también las cierra (ver "Olvidé mi clave", abajo).
+- **Datos del pasajero (A01):** `proteger_pasajero` (`solicitudes/serializers.py`). Administrador y
+  Central ven todo; el Conductor ve nombre y origen, y el teléfono solo en un viaje suyo ya tomado,
+  nunca el RUT; el Paletero solo puede contar las pendientes. **Todo serializer de solicitudes debe
+  recibir `context` con el request**: sin él no entrega datos del pasajero.
+- **Configuración (A05):** sin clave de ejemplo ni IP fija en el código; dominios limitados con
+  `DEBUG` apagado.
+- **Historial (A09):** ingresos fallidos, pausados y rechazados; pagos, cuotas, movimientos de caja y
+  cierres. La IP sale de `X-Forwarded-For` solo si `NUM_PROXIES` > 0. La base real solo admite los
+  `entidad_tipo` de `chk_hist_entidad`: los movimientos y cierres se anotan en la cuenta de quien los hizo.
+
+## OWASP tanda 2 (diciembre 2026)
+
+- **Móviles (A01):** `_proteger_socio` (`moviles/serializers.py`). Posición en `/api/moviles/`: solo
+  Administrador y Central. Teléfono del socio: además Tesorero y Secretario. Lo propio se entrega siempre.
+  `/api/ubicaciones/` (mapa de la flota): Administrador, Central y Conductor. **Todo serializer de
+  móviles o de la fila debe recibir `context` con el request** (usar `self.get_serializer`).
+- **Documentos (A01):** `media/` no se publica. Se leen solo por
+  `GET /api/documentos-agenda/{id}/descargar/` (Administrador y Secretario); la API ya no entrega la
+  ruta del archivo, solo `nombre_archivo`. La web y el servidor se suben juntos.
+- **Depuración (A05):** apagada también en los equipos (`preparar_equipo.ps1` crea el `.env` con
+  `DEBUG=False` y `ALLOWED_HOSTS`). Los errores 500 se imprimen en la consola (`LOGGING` en settings).
+  `/admin/` y `/api/docs/` solo aparecen con `DEBUG=True`.
+- Pendiente: HTTPS y la sesión de la web en cookie segura (ver "Sesión cifrada en la app", al final de ese apartado).
+- Borrados corregidos: una cuota con movimiento de caja responde 409 con la explicación (antes error
+  500); eliminar un documento o reemplazar su archivo borra el archivo anterior del disco. Los archivos de
+  documentos eliminados antes de este cambio siguen en `media/documentos_agenda/`.
+
+## Dependencias (diciembre 2026)
+
+- **Revisión (A06):** `.github/workflows/seguridad.yml` (en los tres repos) busca vulnerabilidades conocidas
+  en cada push y cada lunes: `pip-audit` aquí, `npm audit` en la web y la app. Si falla: subir la versión
+  que indica el informe, probar y fijarla en `requirements.txt`. En la web y la app bloquea solo con avisos
+  altos o críticos de lo que usa la aplicación; el resto del árbol se informa sin bloquear.
+- **Servidor:** sin avisos conocidos. Django 6.0.11 (misma serie 6.0), DRF 3.18.3, simplejwt 5.5.1,
+  PyJWT 2.15.1, sqlparse 0.6.1, urllib3 2.8.0, cryptography 51.0.1, pytest 9.2.0 y el resto al día.
+  Instalar con `pip install -r requirements.txt`. En equipos con restos de Twisted/autobahn,
+  `pip check` avisa de `pyOpenSSL` (no está en `requirements.txt` ni se usa): se puede desinstalar.
+- **Renovar la sesión:** simplejwt 5.5 revisa al renovar que la cuenta exista y esté activa, pero la busca
+  en `auth.User` y aquí las cuentas son `Usuario`: con la vista de fábrica toda renovación daba error 500
+  (los 680 tests lo detectaron). `/api/token/refresh/` usa ahora `taxiasiste/renovar_sesion.py`: misma regla
+  contra `Usuario` (cuenta inexistente o no `ACTIVO` → 401, que web y app ya tratan como sesión cerrada).
+  Tras subir simplejwt, probar siempre la renovación (`test_renovar_sesion.py`, `test_blacklist.py`).
+- **Web:** de 28 avisos (1 crítico, 8 altos) a 7 moderados, todos dentro de `exceljs` (glob, uuid, zip).
+  `exceljs` ya está en su última versión y su única "corrección" es bajar a la 3.4.0, así que se acepta:
+  la web solo genera archivos `.xlsx` (`writeBuffer`), nunca lee ni descomprime archivos del usuario.
+- **App:** de 42 avisos (2 críticos, 10 altos) a 26 moderados en jest y en las herramientas de Expo, que
+  no viajan en el APK. Versiones alineadas al SDK 57 (`npx expo install --check` corre en la CI).
+  `expo-font` quedó fijada en `~57.0.4`: sin eso `npm update` la sube a la 58 y duplica un módulo nativo.
+  **Estos cambios llegan a los teléfonos solo con un APK nuevo.**
+- No se pasó a versiones mayores (Django 6.1, Tailwind 4, TypeScript 7, Vitest 5, SDK 58 de Expo): cada
+  una necesita su propia migración y pruebas.
+
+## Olvidé mi clave con confirmación (diciembre 2026)
+
+- **Dos pasos.** `POST /api/usuarios/olvide_password/` solo manda un código al correo y **no cambia nada**
+  (antes mandaba una clave temporal: cualquiera que supiera el correo podía dejar a otro sin su clave).
+  `POST /api/usuarios/restablecer_password/` (correo + código + clave nueva) cambia la clave, cierra todas
+  las sesiones de la cuenta y avisa por correo que fue cambiada. Ambas son públicas y responden **igual**
+  exista o no la cuenta (mismo texto, misma forma).
+- **El código no se guarda** (no hay tabla nueva): son 8 caracteres de un alfabeto de 30 sin `0/O/1/I/L/U`,
+  calculados con HMAC-SHA256 a partir de la cuenta, su clave actual, su correo y la hora
+  (`usuarios/recuperacion.py`). Vale entre `RECUPERACION_MINUTOS` (15) y el doble, y **sirve una sola vez**:
+  al cambiar la clave el mismo código deja de valer, y también si la clave o el correo cambian antes.
+- **Límites.** 5 códigos erróneos seguidos (por IP y correo) frenan el paso 15 min; a una cuenta no se le
+  manda otro código antes de 120 s; peticiones por hora por IP (`LIMITE_RECUPERACION` 10 y
+  `LIMITE_RECUPERACION_CODIGO` 20). Los contadores viven en la caché del proceso: con varios procesos del
+  servidor cada uno cuenta aparte (el tope real es multiplicado por el número de procesos).
+- **Historial** (`entidad_tipo` `USUARIO`, id 0 si la cuenta no existe): `RECUPERACION_SOLICITADA`,
+  `RECUPERACION_FALLIDA`, `RECUPERACION_PAUSADA` y `CLAVE_RECUPERADA`. Nunca guardan el correo escrito, el
+  código ni la clave.
+- **Correo.** Sin `EMAIL_HOST_USER` / `EMAIL_HOST_PASSWORD` / `DEFAULT_FROM_EMAIL` en el `.env` del servidor
+  **no llega ningún código** y nadie puede recuperar su clave. `PANEL_WEB_URL` agrega al correo el enlace
+  a `/olvide-password`. El envío va en segundo plano (`segundo_plano.encolar`), así que un fallo del correo
+  no cambia la respuesta (tampoco filtra si la cuenta existe).
+- **Web** (`/olvide-password`) y **app** (modal de "¿Olvidaste tu contraseña?") tienen tres pasos: correo,
+  código + clave nueva, y listo. El campo del código no limita el largo por sí mismo: acepta pegar
+  `abcd-efgh` con separadores y lo deja en `ABCD-EFGH`.
+- **Subida.** Servidor y web juntos. La app necesita APK nuevo; mientras tanto los conductores pueden usar la
+  página web `/olvide-password` desde el navegador del teléfono. No hay SQL ni tablas nuevas.
+- Pruebas: `usuarios/test_recuperacion.py` (reloj controlado con `_ahora()`), `OlvidePassword.test.tsx`
+  (web) y `campos.test.ts` (web y app).
+
+## Sesión cifrada en la app (diciembre 2026)
+
+- **A02, parte de la app.** `access_token` y `refresh_token` se guardan con `expo-secure-store` (Android
+  Keystore) en vez de AsyncStorage, que es un archivo legible. Todo pasa por `src/auth/sesionSegura.ts`:
+  no volver a leer ni escribir los tokens con AsyncStorage.
+- **Nadie tiene que ingresar de nuevo.** La primera vez que corre la app nueva, la sesión que estaba en
+  AsyncStorage se pasa al almacén cifrado y se borra de AsyncStorage. El traspaso corre una vez por
+  arranque y antes de cualquier lectura o escritura, para no pisar un token recién renovado ni resucitar una
+  sesión ya cerrada (la tarea de ubicación en segundo plano y los pollers leen el token a la vez).
+- **Fallos.** Una entrada que no se puede descifrar cuenta como "sin sesión" y se vuelve a ingresar. Si el
+  teléfono no puede guardar cifrado, el ingreso avisa "No se pudo guardar la sesión de forma segura en este
+  teléfono" y no usa AsyncStorage de respaldo. Cerrar sesión nunca falla.
+- El plugin `expo-secure-store` de `app.json` deja la sesión fuera de las copias de seguridad de Android.
+- **Llega a los teléfonos solo con APK nuevo** (es un módulo nativo). Está probado con pruebas automáticas y
+  el empaquetado, pero **no en un teléfono real**. Al instalar el APK comprobar: ingresar y cerrar la app
+  del todo; al volver a abrirla sigue con sesión; la ubicación sigue llegando a Central con la pantalla
+  apagada; cerrar sesión y volver a abrir pide clave; e instalar encima de la versión anterior conserva la
+  sesión.
+- **Pendiente de A02 (cuando el servidor tenga dominio y certificado, lo prepara Miguel):**
+  1. HTTPS en nginx y la dirección `https` en `eas.json` (también la IP antigua de la línea 18).
+  2. En la app, quitar `usesCleartextTraffic` de `app.json` para los APK de producción (los perfiles de
+     pruebas en la red local siguen usando `http`).
+  3. Web: pasar los tokens de `localStorage` a una cookie `httpOnly` + `Secure` (cambia servidor y web, y
+     solo sirve con HTTPS) y agregar cabeceras CSP y HSTS.
+
+## Antes de subir al servidor
+
+1. Respaldar la base y correr, si aún no están, `scripts/migrar_cotizaciones_postgres.sql` y
+   `scripts/migrar_rut_telefono_postgres.sql` (se pueden repetir sin daño).
+2. En el `.env` del servidor:
+   - `ALLOWED_HOSTS=TU_DOMINIO_O_IP,localhost,127.0.0.1` (**obligatorio**: sin esto responde error 400)
+   - `PANEL_WEB_URL=` la dirección del panel (sin ella los correos salen sin enlace)
+   - `NUM_PROXIES=1`
+   - `EMAIL_HOST_USER`, `EMAIL_HOST_PASSWORD` (clave de app de 16 caracteres) y `DEFAULT_FROM_EMAIL`:
+     sin ellos "olvidé mi clave" no entrega códigos
+   - `DEBUG=False`
+3. En nginx: **quitar el bloque `location /media/`** (si queda, los documentos se siguen descargando sin
+   sesión) y confirmar que la API reenvía `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`.
+4. Subir el servidor, **instalar las dependencias nuevas** (`pip install -r requirements.txt` con el entorno
+   virtual activado) y **volver a compilar la web** (`npm ci` y `npm run build`) en la misma pasada.
+5. Reiniciar el servicio de Django y recargar nginx.
+6. Comprobar: se puede ingresar; en Agenda se descarga un documento; abrir sin sesión
+   `/media/documentos_agenda/NOMBRE_DEL_ARCHIVO` no entrega el archivo.
+7. Si la clave de ejemplo antigua se usó en alguna cuenta del servidor, cambiarla (sigue en el historial de Git).
+8. Antes de generar el APK del servidor, revisar la dirección del perfil `preview` en `eas.json` (app).

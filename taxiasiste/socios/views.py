@@ -4,6 +4,7 @@ from datetime import date
 from django.db.models import Sum
 from django.utils import timezone
 from rest_framework.decorators import action
+from rest_framework.exceptions import APIException
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.viewsets import ModelViewSet
@@ -16,6 +17,29 @@ from taxiasiste.utils import campos
 
 from .models import Bloqueo, Cuota, Socio, TesoreriaMovimiento
 from .serializers import BloqueoSerializer, CuotaSerializer, SocioSerializer, TesoreriaMovimientoSerializer
+
+
+class CuotaConMovimiento(APIException):
+    status_code = 409
+    default_detail = 'No se puede eliminar la cuota: tiene un movimiento de caja asociado.'
+
+
+def _detalle_cuota(cuota):
+    return f'{cuota.socio} · ${cuota.monto:.0f} · período {cuota.periodo} · {cuota.estado_pago}'
+
+
+def _anotar_pago(request, cuota, estado_anterior):
+    registrar(request, 'CUOTA', cuota.id_cuota, 'PAGO', anterior=estado_anterior, nuevo='PAGADO',
+              detalle=_detalle_cuota(cuota))
+
+
+def _detalle_movimiento(mov):
+    return f'movimiento {mov.pk:.0f}: {mov.tipo} {mov.categoria} ${mov.monto:.0f} ({mov.descripcion})'
+
+
+def _anotar_movimiento(request, evento, detalle):
+    # El historial no tiene un tipo propio para tesoreria: queda en la cuenta de quien lo hizo.
+    registrar(request, 'USUARIO', request.user.pk, evento, detalle=detalle)
 
 
 class SocioViewSet(AuditaEdicion, ModelViewSet):
@@ -145,6 +169,24 @@ class CuotaViewSet(ModelViewSet):
         lectura = self.action in ('list', 'retrieve')
         return [IsAuthenticated(), VeSocios() if lectura else ManejaDinero()]
 
+    def perform_create(self, serializer):
+        cuota = serializer.save()
+        registrar(self.request, 'CUOTA', cuota.pk, 'CUOTA_CREADA', nuevo=cuota.estado_pago, detalle=_detalle_cuota(cuota))
+
+    def perform_update(self, serializer):
+        antes, estado = _detalle_cuota(serializer.instance), serializer.instance.estado_pago
+        cuota = serializer.save()
+        registrar(self.request, 'CUOTA', cuota.pk, 'CUOTA_EDITADA', anterior=estado, nuevo=cuota.estado_pago,
+                  detalle=f'{antes} → {_detalle_cuota(cuota)}')
+
+    def perform_destroy(self, instance):
+        # El movimiento de caja apunta a la cuota: la base no deja borrarla, y el pago quedaria sin respaldo.
+        if instance.movimientos.exists():
+            raise CuotaConMovimiento()
+        pk, estado, detalle = instance.pk, instance.estado_pago, _detalle_cuota(instance)
+        instance.delete()
+        registrar(self.request, 'CUOTA', pk, 'CUOTA_ELIMINADA', anterior=estado, detalle=detalle)
+
 
 class BloqueoViewSet(ModelViewSet):
     queryset = Bloqueo.objects.select_related('socio', 'usuario_registra').order_by('-fecha_inicio')
@@ -170,7 +212,18 @@ class TesoreriaMovimientoViewSet(ModelViewSet):
         return [IsAuthenticated(), EsAdministrador() if solo_admin else ManejaDinero()]
 
     def perform_create(self, serializer):
-        serializer.save(usuario_registra=self.request.user)
+        mov = serializer.save(usuario_registra=self.request.user)
+        _anotar_movimiento(self.request, 'MOVIMIENTO_CREADO', _detalle_movimiento(mov))
+
+    def perform_update(self, serializer):
+        antes = _detalle_movimiento(serializer.instance)
+        mov = serializer.save()
+        _anotar_movimiento(self.request, 'MOVIMIENTO_EDITADO', f'{antes} → {_detalle_movimiento(mov)}')
+
+    def perform_destroy(self, instance):
+        detalle = _detalle_movimiento(instance)
+        instance.delete()
+        _anotar_movimiento(self.request, 'MOVIMIENTO_ELIMINADO', detalle)
 
     @action(detail=False, methods=['get'])
     def balance(self, request):
@@ -265,6 +318,7 @@ class TesoreriaMovimientoViewSet(ModelViewSet):
         if cuota.estado_pago == 'PAGADO':
             return Response({'error': 'Esta cuota ya está pagada.'}, status=400)
 
+        estado_anterior = cuota.estado_pago
         cuota.estado_pago = 'PAGADO'
         cuota.fecha_pago  = hoy
         cuota.save()
@@ -279,6 +333,7 @@ class TesoreriaMovimientoViewSet(ModelViewSet):
         mov.monto            = cuota.monto
         mov.fecha            = hoy
         mov.save()
+        _anotar_pago(request, cuota, estado_anterior)
 
         return Response({
             'message':    'Pago registrado correctamente.',
@@ -320,6 +375,7 @@ class TesoreriaMovimientoViewSet(ModelViewSet):
         total_pagado = 0
         movimientos_ids = []
         for cuota in cuotas_atrasadas:
+            estado_anterior = cuota.estado_pago
             cuota.estado_pago = 'PAGADO'
             cuota.fecha_pago  = hoy
             cuota.save()
@@ -334,6 +390,7 @@ class TesoreriaMovimientoViewSet(ModelViewSet):
             mov.monto            = cuota.monto
             mov.fecha            = hoy
             mov.save()
+            _anotar_pago(request, cuota, estado_anterior)
             total_pagado += float(cuota.monto)
             movimientos_ids.append(mov.id_movimiento)
 
@@ -368,6 +425,7 @@ class TesoreriaMovimientoViewSet(ModelViewSet):
         if cuota.estado_pago == 'PAGADO':
             return Response({'error': 'La cuota ya está pagada.'}, status=400)
 
+        estado_anterior = cuota.estado_pago
         cuota.estado_pago = 'PAGADO'
         cuota.fecha_pago = timezone.now().date()
         if observacion:
@@ -384,6 +442,7 @@ class TesoreriaMovimientoViewSet(ModelViewSet):
             fecha=timezone.now().date(),
         )
         mov.save()
+        _anotar_pago(request, cuota, estado_anterior)
 
         return Response({
             'message': 'Cuota pagada registrada correctamente.',

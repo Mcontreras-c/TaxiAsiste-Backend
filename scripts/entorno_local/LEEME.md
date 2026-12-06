@@ -33,7 +33,7 @@ cd C:\TaxiAsisteAPP\TaxiAsiste-Backend
 .\scripts\entorno_local\detener_local.ps1                   # detiene backend, panel web y Metro
 ```
 
-- Panel web: <http://localhost:5173> · API: <http://localhost:8000/api/> · Documentación: <http://localhost:8000/api/docs/>
+- Panel web: <http://localhost:5173> · API: <http://localhost:8000/api/> · Documentación (`/api/docs/`) y `/admin/`: solo con `DEBUG=True` en el `.env` del backend; viene apagado
 - Usuarios de demostración (datos de semilla; clave = `<usuario>123`): `admin`, `central`, `tesorero`, `conductor`, `paletero`.
 
 ## Horario de atención (para pruebas o demostraciones fuera de hora)
@@ -79,4 +79,5 @@ Si se prefiere un teléfono por Wi‑Fi (sin cable), hay que generar un APK con 
 | «El puerto 8000 ya está en uso» | Ya hay un backend levantado: usar `detener_local.ps1` y volver a ejecutar. |
 | El mapa se ve en gris/negro | Falta `VITE_GOOGLE_MAPS_API_KEY` (panel) o la clave del backend en su `.env`. |
 | La app no conecta | Revisar que haya un solo dispositivo/emulador en `adb devices` y repetir `adb reverse tcp:8000 tcp:8000`. |
+| El celular por Wi-Fi no conecta y el navegador del equipo si | Con `DEBUG=False` la IP del equipo debe estar en `ALLOWED_HOSTS` del `.env` del backend (separadas por coma). |
 | Una prueba falla en un equipo y no en el otro | Comparar los informes de `scripts\entorno_local\resultados\` (incluyen versiones y commits). |

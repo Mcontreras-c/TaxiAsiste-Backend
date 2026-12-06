@@ -20,10 +20,10 @@ class UsuarioJWTAuthentication(JWTAuthentication):
             raise InvalidToken('Usuario inactivo. Contacte al administrador.')
 
         # Sesion unica: si el 'sid' del token no coincide con la sesion activa
-        # guardada en el usuario, es un token de una sesion vieja (se inicio
-        # sesion despues en otro dispositivo) -> se rechaza.
+        # guardada en el usuario, es un token de una sesion que ya no vale (se ingreso
+        # en otro dispositivo, se cerro la sesion o se cambio la clave) -> se rechaza.
         token_sid = validated_token.get('sid')
         if usuario.sesion_actual and token_sid != usuario.sesion_actual:
-            raise InvalidToken('Sesión cerrada: se inició sesión en otro dispositivo.')
+            raise InvalidToken('Sesión cerrada. Vuelve a iniciar sesión.')
 
         return usuario

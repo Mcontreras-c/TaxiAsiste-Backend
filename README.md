@@ -79,7 +79,7 @@ sufijo `_postgres` (`create_business_schema.sql`, `upgrade_local_schema.sql`,
 | `GET /api/ping/` | Health check (sin autenticacion) |
 | `POST /api/token/` | Obtener token JWT |
 | `POST /api/token/refresh/` | Renovar token |
-| `GET /api/docs/` | Swagger UI |
+| `GET /api/docs/` | Swagger UI (solo con `DEBUG=True`, igual que `/admin/`) |
 
 ## Base de datos
 

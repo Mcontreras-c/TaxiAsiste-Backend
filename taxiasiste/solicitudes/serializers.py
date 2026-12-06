@@ -47,6 +47,37 @@ class PasajeroSerializer(campos.ReglasCamposMixin, serializers.ModelSerializer):
         return f'{obj.nombre} {obj.apellido}'
 
 
+ROLES_CON_FICHA_PASAJERO = ('Administrador', 'Central')
+# Lo que identifica al pasajero o dice donde esta.
+CAMPOS_DEL_PASAJERO = ('pasajero', 'pasajero_nombre', 'pasajero_telefono', 'origen', 'destino', 'observaciones')
+
+
+def proteger_pasajero(datos, solicitud, request):
+    """
+    Los datos del pasajero, solo a quien los necesita:
+    - Administrador y Central: todo.
+    - Conductor: el nombre (sin RUT) y el origen; el telefono recien cuando el viaje es de su movil.
+    - Cualquier otro rol (el Paletero solo cuenta las pendientes), o sin saber quien mira: nada.
+    """
+    rol = rol_de(request) if request is not None else None
+    if rol in ROLES_CON_FICHA_PASAJERO:
+        return datos
+    if rol != 'Conductor':
+        for campo in CAMPOS_DEL_PASAJERO:
+            if campo in datos:
+                datos[campo] = None
+        return datos
+    if solicitud.pasajero:
+        datos['pasajero_nombre'] = f'{solicitud.pasajero.nombre} {solicitud.pasajero.apellido}'
+    es_su_viaje = (
+        solicitud.estado != 'PENDIENTE' and solicitud.movil is not None
+        and solicitud.movil.socio.usuario_id == request.user.pk
+    )
+    if not es_su_viaje and 'pasajero_telefono' in datos:
+        datos['pasajero_telefono'] = None
+    return datos
+
+
 class SolicitudListSerializer(serializers.ModelSerializer):
     """Serializer liviano para listados — evita queries pesadas."""
     pasajero_nombre = serializers.SerializerMethodField()
@@ -75,12 +106,7 @@ class SolicitudListSerializer(serializers.ModelSerializer):
         return obj.movil.patente if obj.movil else None
 
     def to_representation(self, instance):
-        datos = super().to_representation(instance)
-        request = self.context.get('request')
-        if request is not None and rol_de(request) == 'Conductor' and instance.pasajero:
-            # El conductor ve el nombre, no el RUT del pasajero.
-            datos['pasajero_nombre'] = f'{instance.pasajero.nombre} {instance.pasajero.apellido}'
-        return datos
+        return proteger_pasajero(super().to_representation(instance), instance, self.context.get('request'))
 
 
 class SolicitudSerializer(campos.ReglasCamposMixin, serializers.ModelSerializer):
@@ -121,3 +147,6 @@ class SolicitudSerializer(campos.ReglasCamposMixin, serializers.ModelSerializer)
 
     def get_movil_patente(self, obj):
         return obj.movil.patente if obj.movil else None
+
+    def to_representation(self, instance):
+        return proteger_pasajero(super().to_representation(instance), instance, self.context.get('request'))

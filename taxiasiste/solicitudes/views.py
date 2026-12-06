@@ -195,7 +195,10 @@ class SolicitudViewSet(ModelViewSet):
     serializer_class = SolicitudSerializer
 
     def get_permissions(self):
-        if self.action in ('pendientes', 'pendientes_con_distancia', 'cambiar_estado'):
+        if self.action == 'pendientes':
+            # El paletero solo cuenta cuantas hay: el serializer no le entrega datos del pasajero.
+            return [IsAuthenticated(), con_rol('Administrador', 'Central', 'Conductor', 'Paletero')()]
+        if self.action in ('pendientes_con_distancia', 'cambiar_estado'):
             return [IsAuthenticated(), con_rol('Administrador', 'Central', 'Conductor')()]
         if self.action == 'destroy':
             return [IsAuthenticated(), EsAdministrador()]
@@ -237,7 +240,7 @@ class SolicitudViewSet(ModelViewSet):
     def pendientes(self, request):
         """Lista solicitudes en estado PENDIENTE."""
         qs = self.queryset.filter(estado='PENDIENTE')
-        return Response(SolicitudListSerializer(qs, many=True).data)
+        return Response(SolicitudListSerializer(qs, many=True, context=self.get_serializer_context()).data)
 
     @action(detail=False, methods=['get'])
     def pendientes_con_distancia(self, request):
@@ -264,7 +267,7 @@ class SolicitudViewSet(ModelViewSet):
         qs = self.queryset.filter(estado='PENDIENTE').order_by('fecha_hora')
         resultado = []
         for solicitud in qs:
-            item = SolicitudListSerializer(solicitud).data
+            item = SolicitudListSerializer(solicitud, context=self.get_serializer_context()).data
             item['distancia_km'] = None
             item['duracion_min'] = None
             if solicitud.origen_lat is not None and solicitud.origen_lng is not None:
@@ -281,7 +284,7 @@ class SolicitudViewSet(ModelViewSet):
     def en_curso(self, request):
         """Lista solicitudes activas (ASIGNADO o EN_CURSO)."""
         qs = self.queryset.filter(estado__in=['ASIGNADO', 'EN_CURSO'])
-        return Response(SolicitudListSerializer(qs, many=True).data)
+        return Response(SolicitudListSerializer(qs, many=True, context=self.get_serializer_context()).data)
 
     def _asignar_si_alcanza(self, request, solicitud, movil_id, campos):
         """
@@ -365,7 +368,7 @@ class SolicitudViewSet(ModelViewSet):
                 update_fields.append('observaciones')
             error = self._asignar_si_alcanza(
                 request, solicitud, movil_id, update_fields + ['movil', 'fecha_asignacion'])
-            return error or Response(SolicitudSerializer(solicitud).data)
+            return error or Response(SolicitudSerializer(solicitud, context=self.get_serializer_context()).data)
 
         if nuevo_estado == 'EN_CURSO':
             solicitud.fecha_inicio = ahora
@@ -396,7 +399,7 @@ class SolicitudViewSet(ModelViewSet):
             update_fields.append('observaciones')
 
         solicitud.save(update_fields=update_fields)
-        return Response(SolicitudSerializer(solicitud).data)
+        return Response(SolicitudSerializer(solicitud, context=self.get_serializer_context()).data)
 
     @action(detail=False, methods=['get'])
     def resumen_central(self, request):
@@ -404,8 +407,9 @@ class SolicitudViewSet(ModelViewSet):
         pendientes  = self.queryset.filter(estado='PENDIENTE')
         en_curso    = self.queryset.filter(estado__in=['ASIGNADO', 'EN_CURSO'])
         finalizadas = self.queryset.filter(estado__in=['COMPLETADO', 'CANCELADO'])[:4]
+        contexto = self.get_serializer_context()
         return Response({
-            'pendientes':  SolicitudListSerializer(pendientes, many=True).data,
-            'en_curso':    SolicitudListSerializer(en_curso, many=True).data,
-            'finalizadas': SolicitudListSerializer(finalizadas, many=True).data,
+            'pendientes':  SolicitudListSerializer(pendientes, many=True, context=contexto).data,
+            'en_curso':    SolicitudListSerializer(en_curso, many=True, context=contexto).data,
+            'finalizadas': SolicitudListSerializer(finalizadas, many=True, context=contexto).data,
         })

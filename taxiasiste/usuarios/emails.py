@@ -82,16 +82,38 @@ def enviar_credenciales_reenviadas(usuario, password):
     )
 
 
-def enviar_clave_temporal(usuario, clave_temporal):
-    """Correo de recuperacion de clave: incluye la clave temporal generada."""
+def enviar_codigo_recuperacion(usuario, codigo, minutos):
+    """
+    Correo de "olvide mi clave": lleva el codigo para confirmar el cambio, NO una clave. Pedirlo no
+    modifica nada; la clave solo cambia cuando la persona escribe el codigo y elige la nueva.
+    """
     cuerpo = (
         f'Hola {usuario.username},\n\n'
-        f'Tu clave temporal es: {clave_temporal}\n\n'
-        'Usala para ingresar y cambiala de inmediato desde tu perfil.\n\n'
-        'Si no solicitaste esto, avisa a un administrador.\n\n'
+        'Recibimos una solicitud para recuperar la contraseña de tu cuenta de TaxiAsiste.\n\n'
+        f'Tu código: {codigo}\n\n'
+        'Escríbelo en "¿Olvidaste tu contraseña?", en la app o en el panel web, junto con tu correo '
+        f'y la contraseña nueva que quieras usar. Es válido por {minutos} minutos.\n\n'
+    )
+    if settings.PANEL_WEB_URL:
+        cuerpo += f'Panel web: {settings.PANEL_WEB_URL.rstrip("/")}/olvide-password\n\n'
+    cuerpo += (
+        'Si no fuiste tú, ignora este correo: tu contraseña actual no cambió y nadie puede cambiarla '
+        'sin este código. No lo compartas con nadie.\n\n'
         'Saludos,\nTaxiAsiste'
     )
-    return _enviar('Recuperacion de contrasena — TaxiAsiste', cuerpo, usuario.email)
+    return _enviar('Código para recuperar tu contraseña — TaxiAsiste', cuerpo, usuario.email)
+
+
+def enviar_aviso_clave_restablecida(usuario):
+    """Aviso de que la clave se cambio con el codigo: si no fue la persona, se entera de inmediato."""
+    cuerpo = (
+        f'Hola {usuario.username},\n\n'
+        'La contraseña de tu cuenta de TaxiAsiste se cambió usando el código que te enviamos. '
+        'Se cerraron las sesiones que tenías abiertas.\n\n'
+        'Si no fuiste tú, avisa de inmediato a un administrador.\n\n'
+        'Saludos,\nTaxiAsiste'
+    )
+    return _enviar('Tu contraseña de TaxiAsiste fue cambiada', cuerpo, usuario.email)
 
 
 def enviar_aviso_bloqueo(usuario, nombre):

@@ -68,9 +68,12 @@ else {
     $clave = -join ((48..57) + (65..90) + (97..122) | Get-Random -Count 50 | ForEach-Object { [char]$_ })
     $pw = LeerSecreto 'Contrasena del usuario postgres de ESTE equipo (la escribes tu; no se muestra)'
     $maps = Read-Host 'Clave de Google Maps del backend (Enter para dejarla vacia; los mapas no funcionaran sin ella)'
+    $ipRed = (Get-NetIPConfiguration | Where-Object { $_.IPv4DefaultGateway -and $_.NetAdapter.Status -eq 'Up' } | Select-Object -First 1).IPv4Address.IPAddress
+    $dominios = (@('localhost', '127.0.0.1', '10.0.2.2') + @($ipRed) | Where-Object { $_ }) -join ','
     $txt = @"
 SECRET_KEY=$clave
-DEBUG=True
+DEBUG=False
+ALLOWED_HOSTS=$dominios
 POSTGRES_HOST=localhost
 POSTGRES_PORT=5432
 POSTGRES_DB=taxiasiste_dev

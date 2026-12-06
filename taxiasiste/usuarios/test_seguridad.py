@@ -195,20 +195,6 @@ def test_la_recuperacion_de_clave_tiene_limite_y_avisa_en_espanol(api_client, mo
     assert tercero.data == {'detail': 'Demasiadas solicitudes seguidas. Espera un momento.'}
 
 
-@pytest.mark.django_db
-@pytest.mark.parametrize('sale', [True, False])
-def test_olvide_mi_clave_solo_la_cambia_si_el_correo_sale(api_client, crear_usuario, monkeypatch, sale):
-    usuario = crear_usuario('olvidadizo', email='olvido@example.cl', estado='ACTIVO')
-    anterior = usuario.password_hash
-    monkeypatch.setattr('taxiasiste.usuarios.views.enviar_clave_temporal', lambda u, clave: sale)
-
-    resp = api_client.post('/api/usuarios/olvide_password/', {'email': 'olvido@example.cl'})
-
-    usuario.refresh_from_db()
-    assert resp.status_code == 200
-    assert (usuario.password_hash != anterior) is sale
-
-
 # ── Archivos ─────────────────────────────────────────────────────────────────
 @pytest.mark.django_db
 @pytest.mark.parametrize('nombre, contenido, codigo', [

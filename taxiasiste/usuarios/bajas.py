@@ -12,6 +12,7 @@ from taxiasiste.socios.models import Bloqueo, Socio
 from taxiasiste.solicitudes.models import Reserva, ReservaEvento, Solicitud
 
 from .models import Usuario
+from .sesiones import cerrar_sesiones
 
 
 class BajaError(Exception):
@@ -80,6 +81,7 @@ def reactivar_usuario(usuario):
     else:
         usuario.estado = 'ACTIVO'
         usuario.save(update_fields=['estado'])
+        cerrar_sesiones(usuario)  # los tokens de antes de la baja no reviven
     return usuario
 
 
@@ -153,6 +155,7 @@ def _reactivar_socio(socio):
     if socio.usuario is not None:
         socio.usuario.estado = 'ACTIVO'
         socio.usuario.save(update_fields=['estado'])
+        cerrar_sesiones(socio.usuario)  # los tokens de antes de la baja no reviven
 
     socio.estado_socio = 'BLOQUEADO' if bloqueado else 'ACTIVO'
     socio.fecha_egreso = None

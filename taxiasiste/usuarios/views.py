@@ -9,26 +9,43 @@ from rest_framework.viewsets import ModelViewSet, ReadOnlyModelViewSet
 from .confirmacion import RequiereConfirmacion, bloqueado, emitir_token, verificar_password
 from taxiasiste.reportes.auditoria import AuditaEdicion, registrar
 from taxiasiste.utils import campos, segundo_plano
-from taxiasiste.utils.seguridad import LimiteRecuperacion
+from taxiasiste.utils.seguridad import LimiteCodigoRecuperacion, LimiteRecuperacion
 
 from .bajas import BajaError, dar_de_baja_usuario, reactivar_usuario
+from . import recuperacion
 from .emails import (
-    enviar_aviso_cambio_correo, enviar_clave_temporal, enviar_credenciales_iniciales, enviar_credenciales_reenviadas,
+    enviar_aviso_cambio_correo, enviar_aviso_clave_restablecida, enviar_codigo_recuperacion,
+    enviar_credenciales_iniciales, enviar_credenciales_reenviadas,
 )
 from .models import Rol, Usuario
 from .passwords import generar_clave
 from .permissions import EsAdministrador
 from .serializers import PerfilEditarSerializer, PerfilSerializer, RolSerializer, UsuarioSerializer
 from .serializers_personas import ConductorNuevoSerializer
+from .sesiones import cerrar_sesiones
 
 
-def _entregar_clave_temporal(id_usuario):
+def _enviar_codigo_recuperacion(id_usuario):
     usuario = Usuario.objects.get(pk=id_usuario)
-    clave = generar_clave()
-    # Primero se envia: si el correo no sale, la clave vigente no se toca (nadie queda fuera).
-    if enviar_clave_temporal(usuario, clave):
-        usuario.password_hash = make_password(clave)
-        usuario.save(update_fields=['password_hash'])
+    codigo = recuperacion.formatear(recuperacion.generar_codigo(usuario))
+    enviar_codigo_recuperacion(usuario, codigo, settings.RECUPERACION_MINUTOS)
+
+
+def _avisar_clave_restablecida(id_usuario):
+    enviar_aviso_clave_restablecida(Usuario.objects.get(pk=id_usuario))
+
+
+def _correo_escrito(valor):
+    return valor.strip() if isinstance(valor, str) and len(valor) <= 100 else ''
+
+
+def _anotar_recuperacion(request, usuario, evento, motivo):
+    """
+    Deja en el historial los pasos de "olvide mi clave". Se anota igual exista o no la cuenta (asi
+    no hay diferencia de tiempo que delate cuales existen) y nunca se guarda el correo ni el codigo escritos.
+    """
+    cuenta = usuario.username if usuario else 'cuenta que no existe'
+    registrar(request, 'USUARIO', usuario.pk if usuario else 0, evento, detalle=f'{cuenta} · {motivo}')
 
 
 class RolViewSet(ReadOnlyModelViewSet):
@@ -55,7 +72,7 @@ class UsuarioViewSet(AuditaEdicion, ModelViewSet):
                             'dar_de_baja', 'reactivar')
 
     def get_permissions(self):
-        if self.action == 'olvide_password':
+        if self.action in ('olvide_password', 'restablecer_password'):
             return [AllowAny()]
         if self.action in self.ACCIONES_CONFIRMADAS:
             return [EsAdministrador(), RequiereConfirmacion()]
@@ -66,6 +83,8 @@ class UsuarioViewSet(AuditaEdicion, ModelViewSet):
     def get_throttles(self):
         if self.action == 'olvide_password':
             return [LimiteRecuperacion()]
+        if self.action == 'restablecer_password':
+            return [LimiteCodigoRecuperacion()]
         return super().get_throttles()
 
     @action(detail=False, methods=['post'])
@@ -100,7 +119,7 @@ class UsuarioViewSet(AuditaEdicion, ModelViewSet):
         return Response({
             'usuario': UsuarioSerializer(usuario).data,
             'socio': SocioSerializer(socio).data,
-            'movil': MovilSerializer(movil).data,
+            'movil': MovilSerializer(movil, context={'request': request}).data,
             'correo_enviado': correo_enviado,
         }, status=201)
 
@@ -111,7 +130,7 @@ class UsuarioViewSet(AuditaEdicion, ModelViewSet):
 
     @action(detail=True, methods=['get'])
     def historial(self, request, pk=None):
-        """Quien hizo que sobre esta persona: su cuenta, su ficha de socio y sus vehiculos. Solo Administrador."""
+        """Quien hizo que sobre esta persona: su cuenta, su ficha, sus vehiculos y sus cuotas. Solo Administrador."""
         from django.db.models import Q
         from taxiasiste.reportes.models import HistorialEvento
         from taxiasiste.reportes.serializers import HistorialEventoSerializer
@@ -122,6 +141,7 @@ class UsuarioViewSet(AuditaEdicion, ModelViewSet):
         if socio:
             criterio |= Q(entidad_tipo='SOCIO', entidad_id=socio.pk)
             criterio |= Q(entidad_tipo='MOVIL', entidad_id__in=list(socio.moviles.values_list('pk', flat=True)))
+            criterio |= Q(entidad_tipo='CUOTA', entidad_id__in=list(socio.cuotas.values_list('pk', flat=True)))
         eventos = HistorialEvento.objects.select_related('usuario').filter(criterio).order_by('-fecha_hora')[:200]
         return Response(HistorialEventoSerializer(eventos, many=True).data)
 
@@ -199,7 +219,10 @@ class UsuarioViewSet(AuditaEdicion, ModelViewSet):
 
     @action(detail=False, methods=['post'])
     def cambiar_password(self, request):
-        """El usuario autenticado cambia su propia contraseña (pide la actual)."""
+        """
+        El usuario autenticado cambia su propia contraseña (pide la actual). Cierra la sesion
+        en todos los dispositivos, incluido este: hay que ingresar con la clave nueva.
+        """
         actual = request.data.get('password_actual', '')
         nueva = request.data.get('password_nueva', '')
 
@@ -213,7 +236,8 @@ class UsuarioViewSet(AuditaEdicion, ModelViewSet):
 
         usuario.password_hash = make_password(nueva)
         usuario.save(update_fields=['password_hash'])
-        return Response({'detail': 'Contraseña actualizada correctamente.'})
+        cerrar_sesiones(usuario)
+        return Response({'detail': 'Contraseña actualizada. Vuelve a ingresar con la nueva.'})
 
     @action(detail=True, methods=['post'])
     def resetear_password(self, request, pk=None):
@@ -223,6 +247,7 @@ class UsuarioViewSet(AuditaEdicion, ModelViewSet):
         usuario = self.get_object()
         usuario.password_hash = make_password(nueva)
         usuario.save(update_fields=['password_hash'])
+        cerrar_sesiones(usuario)
         registrar(request, 'USUARIO', usuario.pk, 'CLAVE_RESETEADA', detalle=usuario.username)
         return Response({'detail': f'Contraseña de {usuario.username} actualizada correctamente.'})
 
@@ -251,27 +276,64 @@ class UsuarioViewSet(AuditaEdicion, ModelViewSet):
                 {'detail': 'No se pudo enviar el correo. La clave no se modificó.'},
                 status=502,
             )
+        cerrar_sesiones(usuario)  # solo con el correo ya enviado: si no salio, nada cambia
         registrar(request, 'USUARIO', usuario.pk, 'CREDENCIALES_REENVIADAS', detalle=f'Enviadas a {usuario.email}')
         return Response({'detail': f'Credenciales enviadas a {usuario.email}.'})
 
     @action(detail=False, methods=['post'])
     def olvide_password(self, request):
         """
-        Vista publica de "olvide mi contrasena". Siempre responde el mismo
-        mensaje generico, exista o no el correo, para no filtrar que correos
-        estan registrados.
+        Paso 1 de "olvide mi contrasena" (publico): manda un codigo al correo. NO cambia la clave: eso
+        pasa en restablecer_password, cuando la persona escribe el codigo. Siempre responde lo mismo,
+        exista o no el correo, para no filtrar que correos estan registrados.
         """
-        email = request.data.get('email')
-        email = email.strip() if isinstance(email, str) and len(email) <= 100 else ''
-        mensaje_generico = 'Si la casilla de correo existe, te llegará un correo con una clave temporal.'
+        email = _correo_escrito(request.data.get('email'))
+        mensaje_generico = ('Si la casilla de correo existe, te llegará un correo con un código '
+                            'para crear una contraseña nueva.')
+        if not email:
+            return Response({'detail': mensaje_generico})
 
-        if email:
-            usuario = Usuario.objects.filter(email__iexact=email, estado='ACTIVO').first()
-            if usuario:
-                # En segundo plano: la respuesta tarda lo mismo exista o no el correo.
-                segundo_plano.encolar(_entregar_clave_temporal, usuario.pk)
-
+        usuario = Usuario.objects.filter(email__iexact=email, estado='ACTIVO').first()
+        if usuario is None:
+            motivo = 'sin cuenta activa con ese correo'
+        elif recuperacion.permitir_envio(usuario):
+            # En segundo plano: la respuesta tarda lo mismo exista o no el correo.
+            segundo_plano.encolar(_enviar_codigo_recuperacion, usuario.pk)
+            motivo = 'código enviado'
+        else:
+            motivo = 'ya se había enviado un código hace poco'
+        _anotar_recuperacion(request, usuario, 'RECUPERACION_SOLICITADA', motivo)
         return Response({'detail': mensaje_generico})
+
+    @action(detail=False, methods=['post'])
+    def restablecer_password(self, request):
+        """
+        Paso 2 (publico): con el correo, el codigo que llego a el y la clave nueva que elige la persona.
+        Cierra las sesiones abiertas de la cuenta. El codigo sirve una sola vez.
+        """
+        email = _correo_escrito(request.data.get('email'))
+        if recuperacion.bloqueado(request, email):
+            return Response({'detail': 'Demasiados intentos. Espera unos minutos.'}, status=429)
+
+        nueva = campos.dato(request.data, 'password_nueva', campos.password_nueva, requerido=True)
+        codigo = recuperacion.normalizar_codigo(request.data.get('codigo'))
+        usuario = Usuario.objects.filter(email__iexact=email, estado='ACTIVO').first() if email else None
+
+        if usuario is None or codigo is None or not recuperacion.codigo_valido(usuario, codigo):
+            fallos = recuperacion.registrar_fallo(request, email)
+            _anotar_recuperacion(request, usuario, 'RECUPERACION_FALLIDA', 'código incorrecto o vencido')
+            if fallos == settings.RECUPERACION_MAX_INTENTOS:
+                # Una sola vez, al llegar al tope: los intentos ya frenados no se registran.
+                _anotar_recuperacion(request, usuario, 'RECUPERACION_PAUSADA', f'{fallos} intentos seguidos')
+            return Response({'detail': 'El código es incorrecto o ya venció.'}, status=400)
+
+        usuario.password_hash = make_password(nueva)
+        usuario.save(update_fields=['password_hash'])
+        cerrar_sesiones(usuario)
+        recuperacion.limpiar_fallos(request, email)
+        _anotar_recuperacion(request, usuario, 'CLAVE_RECUPERADA', 'clave cambiada con el código del correo')
+        segundo_plano.encolar(_avisar_clave_restablecida, usuario.pk)
+        return Response({'detail': 'Contraseña actualizada. Ya puedes ingresar con la nueva.'})
 
     @action(detail=False, methods=['get'])
     def perfil_conductor(self, request):
@@ -306,8 +368,8 @@ class UsuarioViewSet(AuditaEdicion, ModelViewSet):
 
         return Response({
             'socio':          SocioSerializer(socio).data,
-            'movil':          MovilSerializer(movil).data if movil else None,
-            'solicitudes_hoy': SolicitudListSerializer(solicitudes_hoy, many=True).data,
+            'movil':          MovilSerializer(movil, context={'request': request}).data if movil else None,
+            'solicitudes_hoy': SolicitudListSerializer(solicitudes_hoy, many=True, context={'request': request}).data,
             'cuotas':         CuotaSerializer(cuotas, many=True).data,
             'fecha':          hoy.isoformat(),
         })

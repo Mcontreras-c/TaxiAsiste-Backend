@@ -1,17 +1,16 @@
 from django.conf import settings
-from django.conf.urls.static import static
 from django.contrib import admin
 from django.urls import include, path
 from drf_spectacular.views import SpectacularAPIView, SpectacularSwaggerView
-from rest_framework_simplejwt.views import TokenRefreshView
 
 from taxiasiste.login import LoginView, LogoutView
+from taxiasiste.renovar_sesion import UsuarioTokenRefreshView
 from taxiasiste.views import cotizar_tarifa, descarga_app, estimar_tarifa, geocodificar, ping, ruta
 
 urlpatterns = [
     path('api/login/', LoginView.as_view(), name='login'),
     path('api/logout/', LogoutView.as_view(), name='logout'),
-    path('api/token/refresh/', TokenRefreshView.as_view(), name='token_refresh'),
+    path('api/token/refresh/', UsuarioTokenRefreshView.as_view(), name='token_refresh'),
     path('api/ping/', ping, name='ping'),
     path('api/geocodificar/', geocodificar, name='geocodificar'),
     path('api/ruta/', ruta, name='ruta'),
@@ -33,6 +32,6 @@ if settings.DEBUG:
         path('api/schema/', SpectacularAPIView.as_view(), name='schema'),
         path('api/docs/', SpectacularSwaggerView.as_view(url_name='schema'), name='swagger-ui'),
     ]
-    # En produccion esto lo sirve nginx directo (alias /media/) -- ver
-    # project_vps_infra en las notas del servidor cuando se despliegue.
-    urlpatterns += static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)
+
+# La carpeta media/ (documentos de secretaria) no se publica: ni aqui ni en nginx. Se lee solo por
+# /api/documentos-agenda/{id}/descargar/, que exige sesion.

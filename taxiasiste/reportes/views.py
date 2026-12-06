@@ -11,6 +11,7 @@ from taxiasiste.solicitudes.models import Solicitud
 from taxiasiste.usuarios.permissions import EsAdministrador, ManejaDinero, VeDashboard, VeSocios
 from taxiasiste.utils import campos
 
+from .auditoria import registrar
 from .models import HistorialEvento
 from .serializers import HistorialEventoSerializer
 
@@ -281,6 +282,9 @@ def cerrar_semana(request):
             socio.estado_socio = 'BLOQUEADO'
             socio.save(update_fields=['estado_socio'])
 
+    registrar(request, 'USUARIO', request.user.pk, 'CIERRE_SEMANA',
+              detalle=f'Semana {periodo_str}, tarifa ${tarifa:.0f}: recaudado ${recaudado:.0f}, '
+                      f'{cuotas_vencidas_count} cuota(s) vencida(s), {socios_bloqueados} socio(s) bloqueado(s)')
     return Response({
         'periodo':            periodo_str,
         'recaudado':          recaudado,
@@ -329,6 +333,8 @@ def cerrar_periodo(request):
             socio.save(update_fields=['estado_socio'])
             bloqueados += 1
 
+    registrar(request, 'USUARIO', request.user.pk, 'CIERRE_PERIODO',
+              detalle=f'{total_vencidas} cuota(s) vencida(s), {bloqueados} socio(s) bloqueado(s)')
     return Response({
         'cuotas_vencidas':    total_vencidas,
         'socios_bloqueados':  bloqueados,

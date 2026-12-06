@@ -49,6 +49,10 @@ class LimiteRecuperacion(_PorIP):
     scope = 'recuperacion'
 
 
+class LimiteCodigoRecuperacion(_PorIP):
+    scope = 'recuperacion_codigo'
+
+
 class LimiteMapas(UserRateThrottle):
     """Cada consulta de mapas cuesta dinero en Google."""
     scope = 'mapas'
@@ -67,8 +71,11 @@ def ingreso_bloqueado(request, usuario):
 
 
 def registrar_fallo_ingreso(request, usuario):
+    """Suma un fallo y devuelve cuantos van seguidos."""
     clave = _clave_intentos(request, usuario)
-    cache.set(clave, cache.get(clave, 0) + 1, settings.LOGIN_BLOQUEO_SEGUNDOS)
+    fallos = cache.get(clave, 0) + 1
+    cache.set(clave, fallos, settings.LOGIN_BLOQUEO_SEGUNDOS)
+    return fallos
 
 
 def limpiar_fallos_ingreso(request, usuario):
