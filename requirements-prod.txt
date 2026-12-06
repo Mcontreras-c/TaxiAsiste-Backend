@@ -1,0 +1,3 @@
+# Dependencias del servidor de produccion: las de la aplicacion mas el servidor de aplicaciones.
+-r requirements.txt
+gunicorn>=23.0,<26

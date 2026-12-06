@@ -103,6 +103,11 @@ DATABASES = {
         'PASSWORD': config('POSTGRES_PASSWORD'),
         'HOST': config('POSTGRES_HOST', default='localhost'),
         'PORT': config('POSTGRES_PORT', default='5432'),
+        # Segundos que se reutiliza una conexion a la base (0 = abrir una por peticion, como en local).
+        # En el servidor se sube (por ejemplo 60) para no pagar un nuevo ingreso a la base en cada peticion.
+        'CONN_MAX_AGE': config('CONN_MAX_AGE', default=0, cast=int),
+        # Comprueba que la conexion reutilizada siga viva antes de usarla (la base puede reiniciarse).
+        'CONN_HEALTH_CHECKS': True,
     }
 }
 
@@ -133,7 +138,8 @@ STATIC_URL = 'static/'
 STATIC_ROOT = BASE_DIR / 'staticfiles'
 
 MEDIA_URL = 'media/'
-MEDIA_ROOT = BASE_DIR / 'media'
+# En el servidor los documentos subidos van fuera de la carpeta del codigo (variable MEDIA_ROOT).
+MEDIA_ROOT = config('MEDIA_ROOT', default=str(BASE_DIR / 'media'))
 
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 
@@ -217,10 +223,44 @@ SPECTACULAR_SETTINGS = {
     },
 }
 
+# Origenes (esquema + dominio, separados por coma) desde los que un navegador puede llamar a la API.
+# En el servidor el panel y la API comparten origen (nginx), asi que no hace falta ninguno: se deja vacio.
 CORS_ALLOWED_ORIGINS = [
-    'http://localhost:3000',
-    'http://localhost:5173',
+    origen.strip()
+    for origen in config('CORS_ALLOWED_ORIGINS', default='http://localhost:3000,http://localhost:5173').split(',')
+    if origen.strip()
 ]
+# Origenes de confianza para formularios con cookie (solo el panel /admin/, que existe unicamente con DEBUG).
+CSRF_TRUSTED_ORIGINS = [o.strip() for o in config('CSRF_TRUSTED_ORIGINS', default='').split(',') if o.strip()]
+
+# Detras de nginx con HTTPS (USAR_HTTPS=True en el servidor, una vez instalado el certificado):
+# Django confia en la cabecera que nginx agrega para saber que la conexion original era segura y
+# marca las cookies como solo-HTTPS. En local y por IP (sin HTTPS) se deja en False.
+USAR_HTTPS = config('USAR_HTTPS', default=False, cast=bool)
+if USAR_HTTPS:
+    SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
+    SESSION_COOKIE_SECURE = True
+    CSRF_COOKIE_SECURE = True
+    SECURE_CONTENT_TYPE_NOSNIFF = True
+    SECURE_REFERRER_POLICY = 'same-origin'
+
+# Los contadores de intentos de ingreso y los limites de peticiones se guardan en la cache. Por defecto
+# vive en la memoria de cada proceso (suficiente en local, donde corre uno solo). En el servidor hay
+# varios procesos de Gunicorn: con CACHE_DIR los comparten en una carpeta, y el limite de intentos
+# vale lo mismo sin importar que proceso atienda la peticion.
+_CACHE_DIR = config('CACHE_DIR', default='')
+if _CACHE_DIR:
+    CACHES = {'default': {'BACKEND': 'django.core.cache.backends.filebased.FileBasedCache', 'LOCATION': _CACHE_DIR}}
+
+# Registro de lo que ocurre en el servidor: sale por la salida estandar, y systemd lo guarda en el
+# diario (journalctl). Sin esto, con DEBUG apagado Django no escribe en ningun lado el detalle de un error 500.
+LOGGING = {
+    'version': 1,
+    'disable_existing_loggers': False,
+    'formatters': {'simple': {'format': '%(asctime)s %(levelname)s %(name)s: %(message)s'}},
+    'handlers': {'consola': {'class': 'logging.StreamHandler', 'formatter': 'simple'}},
+    'root': {'handlers': ['consola'], 'level': config('LOG_LEVEL', default='WARNING')},
+}
 
 # Cabeceras que el navegador puede mandar desde el panel web. X-Confirmacion lleva el permiso
 # que se obtiene al confirmar la contrasena (ver usuarios/confirmacion.py): si no esta en esta
