@@ -481,11 +481,18 @@ CHECK entidad_tipo IN ('SOLICITUD','BLOQUEO','CUOTA','MOVIL',
 | Dirección | letras, números, espacio y `. , # - ° º / ' ( ) & : +` |
 | Observaciones, motivos, descripciones, títulos | letras, números y `. , : ( ) - _ ° º # / ¿ ? ¡ ! ' $ % & +` |
 | RUT | números; `K` solo como dígito verificador |
-| Teléfono | 8 dígitos después de `+569` |
+| Teléfono (socios y usuarios) | 8 dígitos después de `+569` (solo celular: se les escribe por WhatsApp) |
+| Teléfono del pasajero | `+569` (celular) o `+562` (fijo de Santiago), con 8 dígitos después |
 | Patente | `ABCD12` o `AB1234` |
 | Montos y año | solo números |
 
 - Un campo nuevo sin filtro hace fallar `camposFiltrados.test.ts` (web y app).
+- **Teléfono del pasajero:** acepta celular (`+569…`) o fijo de Santiago (`+562…`); el campo parte con `+56` y no
+  deja escribir otro primer dígito. Servidor: `campos.telefono_pasajero` (solo `PasajeroSerializer`); web:
+  `CampoTelefono` con `permiteFijo` (Solicitudes de Central y Editar pasajero). Los fijos de otras regiones
+  (+5232…, +5241…) no se aceptan. La base lo guarda como texto sin formato fijo y la app solo lo muestra y lo
+  marca (`tel:`), así que no necesita APK nuevo. `migrar_rut_telefono_postgres.sql` ya deja los pasajeros con
+  fijo en formato `+562…` (se puede volver a correr).
 - Una contraseña antigua con signos fuera de la lista ya no se puede escribir: hay que restablecerla.
 - Permisos por rol en la API (`usuarios/permissions.py`), igual que el menú del panel.
 - Límites: 5 claves erróneas pausan el ingreso 5 min; topes de peticiones en `.env.example`.

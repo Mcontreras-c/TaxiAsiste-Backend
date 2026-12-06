@@ -9,7 +9,7 @@ from .models import Pasajero, Solicitud
 class PasajeroSerializer(campos.ReglasCamposMixin, serializers.ModelSerializer):
     reglas = {
         'nombre': campos.nombre_persona, 'apellido': campos.nombre_persona,
-        'telefono': campos.telefono_chile, 'direccion_frecuente': campos.direccion,
+        'telefono': campos.telefono_pasajero, 'direccion_frecuente': campos.direccion,
     }
     nombre_completo = serializers.SerializerMethodField()
     activo = serializers.IntegerField(required=False, min_value=0, max_value=1)

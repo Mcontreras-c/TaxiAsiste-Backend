@@ -19,6 +19,7 @@ SIGNOS_NOMBRE = " '’.-"
 SIGNOS_DIRECCION = " .,#-°º/'()&:+"
 USERNAME_RE = re.compile(r'^[A-Za-z0-9._-]{3,30}$')
 TELEFONO_CL_RE = re.compile(r'^(?:56)?(9\d{8})$')
+TELEFONO_PASAJERO_RE = re.compile(r'^(?:56)?([29]\d{8})$')
 PATENTE_RE = re.compile(r'^([A-Z]{2}\d{4}|[A-Z]{4}\d{2})$')
 
 PASSWORD_MIN_LEN = 8
@@ -105,6 +106,26 @@ def telefono_chile(valor):
     encontrado = TELEFONO_CL_RE.match(digitos)
     if not encontrado:
         _error('Teléfono inválido: debe ser un celular de Chile (+569 y 8 dígitos).')
+    return f'+56{encontrado.group(1)}'
+
+
+def telefono_pasajero(valor):
+    """
+    Telefono de un pasajero: celular '+569XXXXXXXX' o fijo de Santiago '+562XXXXXXXX'.
+    Vacio (o solo el prefijo +56, +569 o +562) devuelve None. Los socios y usuarios siguen con
+    `telefono_chile` (solo celular), porque a ellos se les escribe por WhatsApp.
+    """
+    valor = _limpio(valor, 30)
+    if valor is None:
+        return None
+    if not re.fullmatch(r'\+?[\d\s()-]+', valor):
+        _error('Teléfono inválido: usa solo números.')
+    digitos = re.sub(r'\D', '', valor)
+    if digitos in ('56', '569', '562'):
+        return None
+    encontrado = TELEFONO_PASAJERO_RE.match(digitos)
+    if not encontrado:
+        _error('Teléfono inválido: debe ser un celular (+569 y 8 dígitos) o un fijo de Santiago (+562 y 8 dígitos).')
     return f'+56{encontrado.group(1)}'
 
 

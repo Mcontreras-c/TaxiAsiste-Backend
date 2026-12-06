@@ -39,9 +39,10 @@ UPDATE "SOCIOS" SET telefono = '+56' || right(regexp_replace(telefono, '[^0-9]',
  WHERE telefono ~ '^[+]?[0-9 ()-]+$' AND telefono !~ '^[+]569[0-9]{8}$'
    AND regexp_replace(telefono, '[^0-9]', '', 'g') ~ '^(56)?9[0-9]{8}$';
 
+-- Pasajeros: celular (+569) o fijo de Santiago (+562).
 UPDATE "PASAJEROS" SET telefono = '+56' || right(regexp_replace(telefono, '[^0-9]', '', 'g'), 9)
- WHERE telefono ~ '^[+]?[0-9 ()-]+$' AND telefono !~ '^[+]569[0-9]{8}$'
-   AND regexp_replace(telefono, '[^0-9]', '', 'g') ~ '^(56)?9[0-9]{8}$';
+ WHERE telefono ~ '^[+]?[0-9 ()-]+$' AND telefono !~ '^[+]56[29][0-9]{8}$'
+   AND regexp_replace(telefono, '[^0-9]', '', 'g') ~ '^(56)?[29][0-9]{8}$';
 
 UPDATE "USUARIOS" SET telefono = '+56' || right(regexp_replace(telefono, '[^0-9]', '', 'g'), 9)
  WHERE telefono ~ '^[+]?[0-9 ()-]+$' AND telefono !~ '^[+]569[0-9]{8}$'
@@ -49,12 +50,12 @@ UPDATE "USUARIOS" SET telefono = '+56' || right(regexp_replace(telefono, '[^0-9]
 
 COMMIT;
 
--- Para revisar a mano: telefonos que no son un celular chileno.
+-- Para revisar a mano: telefonos que no son un celular chileno (en pasajeros tambien vale un fijo de Santiago).
 SELECT 'SOCIOS' AS tabla, id_socio AS id, telefono FROM "SOCIOS"
  WHERE telefono <> '' AND telefono !~ '^[+]569[0-9]{8}$'
 UNION ALL
 SELECT 'PASAJEROS', id_pasajero, telefono FROM "PASAJEROS"
- WHERE telefono <> '' AND telefono !~ '^[+]569[0-9]{8}$'
+ WHERE telefono <> '' AND telefono !~ '^[+]56[29][0-9]{8}$'
 UNION ALL
 SELECT 'USUARIOS', id_usuario, telefono FROM "USUARIOS"
  WHERE telefono <> '' AND telefono !~ '^[+]569[0-9]{8}$'

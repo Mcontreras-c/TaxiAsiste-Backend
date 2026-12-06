@@ -36,6 +36,7 @@ def test_valores_validos_se_normalizan(regla, entrada, esperado):
     (campos.rut, "' OR 1=1"),
     (campos.telefono_chile, '+5491122334455'),
     (campos.telefono_chile, '12345'),
+    (campos.telefono_chile, '+56221234567'),   # un fijo no sirve para socios ni usuarios (WhatsApp)
     (campos.nombre_persona, 'Juan2'),
     (campos.nombre_persona, '<b>Juan</b>'),
     (campos.direccion, 'Calle 1; DROP TABLE x'),
