@@ -223,14 +223,6 @@ SIMPLE_JWT = {
     # deliberada, no un hot path con carreras.
 }
 
-# Con DEBUG apagado Django no imprime los errores 500: sin esto fallarian en silencio.
-LOGGING = {
-    'version': 1,
-    'disable_existing_loggers': False,
-    'handlers': {'consola': {'class': 'logging.StreamHandler'}},
-    'loggers': {'django.request': {'handlers': ['consola'], 'level': 'ERROR', 'propagate': False}},
-}
-
 SPECTACULAR_SETTINGS = {
     'TITLE': 'TaxiAsiste API',
     'VERSION': '1.0.0',
@@ -278,12 +270,15 @@ if _CACHE_DIR:
 
 # Registro de lo que ocurre en el servidor: sale por la salida estandar, y systemd lo guarda en el
 # diario (journalctl). Sin esto, con DEBUG apagado Django no escribe en ningun lado el detalle de un error 500.
+# django.request solo registra los errores del servidor (5xx): sin ese limite, cada 401, 403 o 404
+# normal quedaria como una advertencia en el registro.
 LOGGING = {
     'version': 1,
     'disable_existing_loggers': False,
     'formatters': {'simple': {'format': '%(asctime)s %(levelname)s %(name)s: %(message)s'}},
     'handlers': {'consola': {'class': 'logging.StreamHandler', 'formatter': 'simple'}},
     'root': {'handlers': ['consola'], 'level': config('LOG_LEVEL', default='WARNING')},
+    'loggers': {'django.request': {'level': 'ERROR'}},
 }
 
 # Cabeceras que el navegador puede mandar desde el panel web. X-Confirmacion lleva el permiso
