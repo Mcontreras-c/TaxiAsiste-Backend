@@ -167,6 +167,7 @@ REST_FRAMEWORK = {
         'user': config('LIMITE_USUARIO', default='900/min'),
         'ingreso': config('LIMITE_INGRESO', default='60/min'),
         'recuperacion': config('LIMITE_RECUPERACION', default='10/hour'),
+        'recuperacion_codigo': config('LIMITE_RECUPERACION_CODIGO', default='20/hour'),
         'mapas': config('LIMITE_MAPAS', default='120/min'),
     },
     # Proxies delante de Django (1 con nginx): sin esto el limite por IP se puede falsear
@@ -177,6 +178,15 @@ REST_FRAMEWORK = {
 # Claves erroneas seguidas (por usuario e IP) antes de frenar el ingreso, y por cuanto tiempo.
 LOGIN_MAX_INTENTOS = config('LOGIN_MAX_INTENTOS', default=5, cast=int)
 LOGIN_BLOQUEO_SEGUNDOS = config('LOGIN_BLOQUEO_SEGUNDOS', default=300, cast=int)
+
+# Recuperar la clave con el codigo que llega por correo (ver usuarios/recuperacion.py): el codigo vale
+# al menos RECUPERACION_MINUTOS (y nunca mas del doble); tras RECUPERACION_MAX_INTENTOS codigos erroneos
+# seguidos (por IP y correo) se frena el paso; a una cuenta no se le manda otro codigo antes de
+# RECUPERACION_ENVIO_SEGUNDOS.
+RECUPERACION_MINUTOS = config('RECUPERACION_MINUTOS', default=15, cast=int)
+RECUPERACION_MAX_INTENTOS = config('RECUPERACION_MAX_INTENTOS', default=5, cast=int)
+RECUPERACION_BLOQUEO_SEGUNDOS = config('RECUPERACION_BLOQUEO_SEGUNDOS', default=900, cast=int)
+RECUPERACION_ENVIO_SEGUNDOS = config('RECUPERACION_ENVIO_SEGUNDOS', default=120, cast=int)
 
 # Cuerpo de una peticion (sin contar archivos) y parte de un archivo que se mantiene en memoria.
 DATA_UPLOAD_MAX_MEMORY_SIZE = 1024 * 1024

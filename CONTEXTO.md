@@ -501,7 +501,7 @@ Pendiente de infraestructura: HTTPS y `limit_req` en nginx o un servicio tipo Cl
 - **Sesiones (A07):** cerrar sesión, cambiar la clave, resetearla, reenviar credenciales (si el correo
   sale) y reactivar una cuenta anulan los tokens ya emitidos (`usuarios/sesiones.py`). Quien cambia su
   clave vuelve a ingresar. No se anula vaciando `sesion_actual`: un valor vacío omite la comparación.
-  "Olvidé mi clave" no cierra sesiones (se resolverá junto con la confirmación por correo).
+  Restablecer la clave con el código del correo también las cierra (ver "Olvidé mi clave", abajo).
 - **Datos del pasajero (A01):** `proteger_pasajero` (`solicitudes/serializers.py`). Administrador y
   Central ven todo; el Conductor ve nombre y origen, y el teléfono solo en un viaje suyo ya tomado,
   nunca el RUT; el Paletero solo puede contar las pendientes. **Todo serializer de solicitudes debe
@@ -524,7 +524,7 @@ Pendiente de infraestructura: HTTPS y `limit_req` en nginx o un servicio tipo Cl
 - **Depuración (A05):** apagada también en los equipos (`preparar_equipo.ps1` crea el `.env` con
   `DEBUG=False` y `ALLOWED_HOSTS`). Los errores 500 se imprimen en la consola (`LOGGING` en settings).
   `/admin/` y `/api/docs/` solo aparecen con `DEBUG=True`.
-- Pendiente (tanda 3): "olvidé mi clave" con confirmación y HTTPS.
+- Pendiente (tanda 3): HTTPS y guardado seguro de la sesión en la app (necesitan dominio, certificado y APK nuevo).
 - Borrados corregidos: una cuota con movimiento de caja responde 409 con la explicación (antes error
   500); eliminar un documento o reemplazar su archivo borra el archivo anterior del disco. Los archivos de
   documentos eliminados antes de este cambio siguen en `media/documentos_agenda/`.
@@ -554,6 +554,36 @@ Pendiente de infraestructura: HTTPS y `limit_req` en nginx o un servicio tipo Cl
 - No se pasó a versiones mayores (Django 6.1, Tailwind 4, TypeScript 7, Vitest 5, SDK 58 de Expo): cada
   una necesita su propia migración y pruebas.
 
+## Olvidé mi clave con confirmación (diciembre 2026)
+
+- **Dos pasos.** `POST /api/usuarios/olvide_password/` solo manda un código al correo y **no cambia nada**
+  (antes mandaba una clave temporal: cualquiera que supiera el correo podía dejar a otro sin su clave).
+  `POST /api/usuarios/restablecer_password/` (correo + código + clave nueva) cambia la clave, cierra todas
+  las sesiones de la cuenta y avisa por correo que fue cambiada. Ambas son públicas y responden **igual**
+  exista o no la cuenta (mismo texto, misma forma).
+- **El código no se guarda** (no hay tabla nueva): son 8 caracteres de un alfabeto de 30 sin `0/O/1/I/L/U`,
+  calculados con HMAC-SHA256 a partir de la cuenta, su clave actual, su correo y la hora
+  (`usuarios/recuperacion.py`). Vale entre `RECUPERACION_MINUTOS` (15) y el doble, y **sirve una sola vez**:
+  al cambiar la clave el mismo código deja de valer, y también si la clave o el correo cambian antes.
+- **Límites.** 5 códigos erróneos seguidos (por IP y correo) frenan el paso 15 min; a una cuenta no se le
+  manda otro código antes de 120 s; peticiones por hora por IP (`LIMITE_RECUPERACION` 10 y
+  `LIMITE_RECUPERACION_CODIGO` 20). Los contadores viven en la caché del proceso: con varios procesos del
+  servidor cada uno cuenta aparte (el tope real es multiplicado por el número de procesos).
+- **Historial** (`entidad_tipo` `USUARIO`, id 0 si la cuenta no existe): `RECUPERACION_SOLICITADA`,
+  `RECUPERACION_FALLIDA`, `RECUPERACION_PAUSADA` y `CLAVE_RECUPERADA`. Nunca guardan el correo escrito, el
+  código ni la clave.
+- **Correo.** Sin `EMAIL_HOST_USER` / `EMAIL_HOST_PASSWORD` / `DEFAULT_FROM_EMAIL` en el `.env` del servidor
+  **no llega ningún código** y nadie puede recuperar su clave. `PANEL_WEB_URL` agrega al correo el enlace
+  a `/olvide-password`. El envío va en segundo plano (`segundo_plano.encolar`), así que un fallo del correo
+  no cambia la respuesta (tampoco filtra si la cuenta existe).
+- **Web** (`/olvide-password`) y **app** (modal de "¿Olvidaste tu contraseña?") tienen tres pasos: correo,
+  código + clave nueva, y listo. El campo del código no limita el largo por sí mismo: acepta pegar
+  `abcd-efgh` con separadores y lo deja en `ABCD-EFGH`.
+- **Subida.** Servidor y web juntos. La app necesita APK nuevo; mientras tanto los conductores pueden usar la
+  página web `/olvide-password` desde el navegador del teléfono. No hay SQL ni tablas nuevas.
+- Pruebas: `usuarios/test_recuperacion.py` (reloj controlado con `_ahora()`), `OlvidePassword.test.tsx`
+  (web) y `campos.test.ts` (web y app).
+
 ## Antes de subir al servidor
 
 1. Respaldar la base y correr, si aún no están, `scripts/migrar_cotizaciones_postgres.sql` y
@@ -562,6 +592,8 @@ Pendiente de infraestructura: HTTPS y `limit_req` en nginx o un servicio tipo Cl
    - `ALLOWED_HOSTS=TU_DOMINIO_O_IP,localhost,127.0.0.1` (**obligatorio**: sin esto responde error 400)
    - `PANEL_WEB_URL=` la dirección del panel (sin ella los correos salen sin enlace)
    - `NUM_PROXIES=1`
+   - `EMAIL_HOST_USER`, `EMAIL_HOST_PASSWORD` (clave de app de 16 caracteres) y `DEFAULT_FROM_EMAIL`:
+     sin ellos "olvidé mi clave" no entrega códigos
    - `DEBUG=False`
 3. En nginx: **quitar el bloque `location /media/`** (si queda, los documentos se siguen descargando sin
    sesión) y confirmar que la API reenvía `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`.

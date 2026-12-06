@@ -49,6 +49,10 @@ class LimiteRecuperacion(_PorIP):
     scope = 'recuperacion'
 
 
+class LimiteCodigoRecuperacion(_PorIP):
+    scope = 'recuperacion_codigo'
+
+
 class LimiteMapas(UserRateThrottle):
     """Cada consulta de mapas cuesta dinero en Google."""
     scope = 'mapas'
