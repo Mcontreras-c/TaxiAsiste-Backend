@@ -524,10 +524,35 @@ Pendiente de infraestructura: HTTPS y `limit_req` en nginx o un servicio tipo Cl
 - **Depuración (A05):** apagada también en los equipos (`preparar_equipo.ps1` crea el `.env` con
   `DEBUG=False` y `ALLOWED_HOSTS`). Los errores 500 se imprimen en la consola (`LOGGING` en settings).
   `/admin/` y `/api/docs/` solo aparecen con `DEBUG=True`.
-- Pendiente (tanda 3): "olvidé mi clave" con confirmación, dependencias y su revisión en la CI, HTTPS.
+- Pendiente (tanda 3): "olvidé mi clave" con confirmación y HTTPS.
 - Borrados corregidos: una cuota con movimiento de caja responde 409 con la explicación (antes error
   500); eliminar un documento o reemplazar su archivo borra el archivo anterior del disco. Los archivos de
   documentos eliminados antes de este cambio siguen en `media/documentos_agenda/`.
+
+## Dependencias (diciembre 2026)
+
+- **Revisión (A06):** `.github/workflows/seguridad.yml` (en los tres repos) busca vulnerabilidades conocidas
+  en cada push y cada lunes: `pip-audit` aquí, `npm audit` en la web y la app. Si falla: subir la versión
+  que indica el informe, probar y fijarla en `requirements.txt`. En la web y la app bloquea solo con avisos
+  altos o críticos de lo que usa la aplicación; el resto del árbol se informa sin bloquear.
+- **Servidor:** sin avisos conocidos. Django 6.0.11 (misma serie 6.0), DRF 3.18.3, simplejwt 5.5.1,
+  PyJWT 2.15.1, sqlparse 0.6.1, urllib3 2.8.0, cryptography 51.0.1, pytest 9.2.0 y el resto al día.
+  Instalar con `pip install -r requirements.txt`. En equipos con restos de Twisted/autobahn,
+  `pip check` avisa de `pyOpenSSL` (no está en `requirements.txt` ni se usa): se puede desinstalar.
+- **Renovar la sesión:** simplejwt 5.5 revisa al renovar que la cuenta exista y esté activa, pero la busca
+  en `auth.User` y aquí las cuentas son `Usuario`: con la vista de fábrica toda renovación daba error 500
+  (los 680 tests lo detectaron). `/api/token/refresh/` usa ahora `taxiasiste/renovar_sesion.py`: misma regla
+  contra `Usuario` (cuenta inexistente o no `ACTIVO` → 401, que web y app ya tratan como sesión cerrada).
+  Tras subir simplejwt, probar siempre la renovación (`test_renovar_sesion.py`, `test_blacklist.py`).
+- **Web:** de 28 avisos (1 crítico, 8 altos) a 7 moderados, todos dentro de `exceljs` (glob, uuid, zip).
+  `exceljs` ya está en su última versión y su única "corrección" es bajar a la 3.4.0, así que se acepta:
+  la web solo genera archivos `.xlsx` (`writeBuffer`), nunca lee ni descomprime archivos del usuario.
+- **App:** de 42 avisos (2 críticos, 10 altos) a 26 moderados en jest y en las herramientas de Expo, que
+  no viajan en el APK. Versiones alineadas al SDK 57 (`npx expo install --check` corre en la CI).
+  `expo-font` quedó fijada en `~57.0.4`: sin eso `npm update` la sube a la 58 y duplica un módulo nativo.
+  **Estos cambios llegan a los teléfonos solo con un APK nuevo.**
+- No se pasó a versiones mayores (Django 6.1, Tailwind 4, TypeScript 7, Vitest 5, SDK 58 de Expo): cada
+  una necesita su propia migración y pruebas.
 
 ## Antes de subir al servidor
 
@@ -540,7 +565,8 @@ Pendiente de infraestructura: HTTPS y `limit_req` en nginx o un servicio tipo Cl
    - `DEBUG=False`
 3. En nginx: **quitar el bloque `location /media/`** (si queda, los documentos se siguen descargando sin
    sesión) y confirmar que la API reenvía `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`.
-4. Subir el servidor y **volver a compilar la web** (`npm ci` y `npm run build`) en la misma pasada.
+4. Subir el servidor, **instalar las dependencias nuevas** (`pip install -r requirements.txt` con el entorno
+   virtual activado) y **volver a compilar la web** (`npm ci` y `npm run build`) en la misma pasada.
 5. Reiniciar el servicio de Django y recargar nginx.
 6. Comprobar: se puede ingresar; en Agenda se descarga un documento; abrir sin sesión
    `/media/documentos_agenda/NOMBRE_DEL_ARCHIVO` no entrega el archivo.

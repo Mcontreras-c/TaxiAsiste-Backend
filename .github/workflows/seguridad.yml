@@ -1,0 +1,30 @@
+name: Seguridad
+
+# Revisa que las dependencias no tengan vulnerabilidades conocidas (OWASP A06).
+# Corre en cada push y tambien cada lunes: un aviso nuevo puede aparecer sin que
+# nadie suba codigo.
+on:
+  push:
+  pull_request:
+  schedule:
+    - cron: '0 12 * * 1'
+  workflow_dispatch:
+
+jobs:
+  dependencias:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      # requirements.txt esta fijado version por version, asi que no hace falta
+      # instalar nada para revisarlo (--no-deps --disable-pip). Si falla: subir
+      # la version que indica el informe y probar (ver CONTEXTO.md, "Dependencias").
+      - name: Buscar vulnerabilidades conocidas
+        run: |
+          pip install pip-audit
+          pip-audit -r requirements.txt --no-deps --disable-pip
