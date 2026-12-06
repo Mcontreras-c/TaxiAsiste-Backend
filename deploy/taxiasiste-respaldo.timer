@@ -1,0 +1,12 @@
+# Programa el respaldo todas las noches. Si el servidor estaba apagado a esa hora, lo hace al arrancar.
+# Se instala como /etc/systemd/system/taxiasiste-respaldo.timer
+[Unit]
+Description=TaxiAsiste - respaldo diario
+
+[Timer]
+OnCalendar=*-*-* 03:30:00
+RandomizedDelaySec=10min
+Persistent=true
+
+[Install]
+WantedBy=timers.target
