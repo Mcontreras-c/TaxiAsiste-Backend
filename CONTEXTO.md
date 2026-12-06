@@ -524,7 +524,7 @@ Pendiente de infraestructura: HTTPS y `limit_req` en nginx o un servicio tipo Cl
 - **Depuración (A05):** apagada también en los equipos (`preparar_equipo.ps1` crea el `.env` con
   `DEBUG=False` y `ALLOWED_HOSTS`). Los errores 500 se imprimen en la consola (`LOGGING` en settings).
   `/admin/` y `/api/docs/` solo aparecen con `DEBUG=True`.
-- Pendiente (tanda 3): HTTPS y guardado seguro de la sesión en la app (necesitan dominio, certificado y APK nuevo).
+- Pendiente: HTTPS y la sesión de la web en cookie segura (ver "Sesión cifrada en la app", al final de ese apartado).
 - Borrados corregidos: una cuota con movimiento de caja responde 409 con la explicación (antes error
   500); eliminar un documento o reemplazar su archivo borra el archivo anterior del disco. Los archivos de
   documentos eliminados antes de este cambio siguen en `media/documentos_agenda/`.
@@ -583,6 +583,31 @@ Pendiente de infraestructura: HTTPS y `limit_req` en nginx o un servicio tipo Cl
   página web `/olvide-password` desde el navegador del teléfono. No hay SQL ni tablas nuevas.
 - Pruebas: `usuarios/test_recuperacion.py` (reloj controlado con `_ahora()`), `OlvidePassword.test.tsx`
   (web) y `campos.test.ts` (web y app).
+
+## Sesión cifrada en la app (diciembre 2026)
+
+- **A02, parte de la app.** `access_token` y `refresh_token` se guardan con `expo-secure-store` (Android
+  Keystore) en vez de AsyncStorage, que es un archivo legible. Todo pasa por `src/auth/sesionSegura.ts`:
+  no volver a leer ni escribir los tokens con AsyncStorage.
+- **Nadie tiene que ingresar de nuevo.** La primera vez que corre la app nueva, la sesión que estaba en
+  AsyncStorage se pasa al almacén cifrado y se borra de AsyncStorage. El traspaso corre una vez por
+  arranque y antes de cualquier lectura o escritura, para no pisar un token recién renovado ni resucitar una
+  sesión ya cerrada (la tarea de ubicación en segundo plano y los pollers leen el token a la vez).
+- **Fallos.** Una entrada que no se puede descifrar cuenta como "sin sesión" y se vuelve a ingresar. Si el
+  teléfono no puede guardar cifrado, el ingreso avisa "No se pudo guardar la sesión de forma segura en este
+  teléfono" y no usa AsyncStorage de respaldo. Cerrar sesión nunca falla.
+- El plugin `expo-secure-store` de `app.json` deja la sesión fuera de las copias de seguridad de Android.
+- **Llega a los teléfonos solo con APK nuevo** (es un módulo nativo). Está probado con pruebas automáticas y
+  el empaquetado, pero **no en un teléfono real**. Al instalar el APK comprobar: ingresar y cerrar la app
+  del todo; al volver a abrirla sigue con sesión; la ubicación sigue llegando a Central con la pantalla
+  apagada; cerrar sesión y volver a abrir pide clave; e instalar encima de la versión anterior conserva la
+  sesión.
+- **Pendiente de A02 (cuando el servidor tenga dominio y certificado, lo prepara Miguel):**
+  1. HTTPS en nginx y la dirección `https` en `eas.json` (también la IP antigua de la línea 18).
+  2. En la app, quitar `usesCleartextTraffic` de `app.json` para los APK de producción (los perfiles de
+     pruebas en la red local siguen usando `http`).
+  3. Web: pasar los tokens de `localStorage` a una cookie `httpOnly` + `Secure` (cambia servidor y web, y
+     solo sirve con HTTPS) y agregar cabeceras CSP y HSTS.
 
 ## Antes de subir al servidor
 
