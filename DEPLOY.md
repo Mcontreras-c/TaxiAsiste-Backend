@@ -15,7 +15,8 @@ Internet -> ufw (22, 80, 443) -> nginx -> /           panel web (archivos estát
 | Qué | Dónde |
 |---|---|
 | Servidor | Ubuntu 24.04 en Inan (Santiago), IP `104.234.7.219`, nombre `servidor.taxiscerrobulnes.cl` |
-| Sistema (cuando el DNS resuelva) | `app.taxiscerrobulnes.cl` |
+| Dirección del sistema | `https://app.taxiscerrobulnes.cl` (DNS en Cloudflare, registros `A` sin proxy) |
+| Certificado HTTPS | Let's Encrypt (certbot), se renueva solo; la IP ya no atiende, solo los dos dominios |
 | Código del backend | `/opt/taxiasiste/backend` (clon de `master`, dueño `taxiasiste`) |
 | Panel web compilado | `/opt/taxiasiste/web` |
 | Documentos subidos y caché | `/var/lib/taxiasiste/media`, `/var/lib/taxiasiste/cache` |
@@ -182,19 +183,38 @@ printf '%s\n' "import getpass, os" "from django.contrib.auth.hashers import make
 
 Los usuarios de datos de prueba (`<usuario>123`) **no se cargan nunca** en producción.
 
-## 7. HTTPS cuando el dominio resuelva
+## 7. HTTPS
 
-1. En el DNS, registros `A` de `servidor` y `app` hacia `104.234.7.219`; comprobar con `nslookup app.taxiscerrobulnes.cl`.
-2. Instalar y emitir el certificado (renueva solo):
+**Estado actual: instalado.** Estos pasos quedan para armar un servidor nuevo o rehacer el certificado.
+
+1. En el DNS (Cloudflare, registros **sin proxy**, nube gris), registros `A` de `servidor` y `app` hacia
+   `104.234.7.219`; comprobar con `nslookup app.taxiscerrobulnes.cl`.
+2. Instalar y emitir el certificado (renueva solo). Certbot pregunta un correo y pide aceptar los términos de
+   Let's Encrypt (`Y`); compartir el correo con la EFF es opcional:
    ```bash
    sudo apt install -y certbot python3-certbot-nginx
    sudo certbot --nginx -d app.taxiscerrobulnes.cl -d servidor.taxiscerrobulnes.cl --redirect
    sudo certbot renew --dry-run
    ```
-3. En `/etc/taxiasiste/backend.env`: `USAR_HTTPS=True`, `PANEL_WEB_URL=https://app.taxiscerrobulnes.cl`,
-   `CSRF_TRUSTED_ORIGINS=https://app.taxiscerrobulnes.cl`; luego `sudo systemctl restart taxiasiste-backend`.
+   Certbot reescribe `/etc/nginx/sites-available/taxiasiste`: el puerto 80 queda solo como redirección a HTTPS
+   (por eso la IP sin dominio responde 404) y se agregan las líneas `# managed by Certbot`. No pisar ese archivo
+   con el del repositorio (ver el encabezado de `deploy/nginx-taxiasiste.conf`).
+3. En `/etc/taxiasiste/backend.env`: `USAR_HTTPS=True` y `PANEL_WEB_URL=https://app.taxiscerrobulnes.cl`;
+   luego `sudo systemctl restart taxiasiste-backend`. `CSRF_TRUSTED_ORIGINS` se deja vacío: solo serviría para
+   el `/admin/` de Django, que no existe con `DEBUG=False`. La carpeta `/etc/taxiasiste` solo la lee root y el
+   grupo `taxiasiste`: para ver el archivo hay que usar `sudo`.
 4. Apuntar la aplicación móvil a `https://app.taxiscerrobulnes.cl/api` y generar una APK nueva.
 5. En Google Cloud, permitir `https://app.taxiscerrobulnes.cl/*` en las llaves de Maps del navegador.
+
+Comprobar desde otro equipo (debe dar `200`, y `http://` debe responder `301` hacia `https://`):
+
+```
+curl -i https://app.taxiscerrobulnes.cl/api/ping/
+curl -I http://app.taxiscerrobulnes.cl/
+```
+
+Si el certificado deja de renovarse (certbot avisa al correo registrado), ver `sudo certbot renew --dry-run` y
+`sudo journalctl -u certbot --since "7 days ago"`.
 
 ## 8. Seguridad: qué está puesto y qué no tocar
 
