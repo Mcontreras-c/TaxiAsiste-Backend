@@ -19,6 +19,7 @@ Internet -> ufw (22, 80, 443) -> nginx -> /           panel web (archivos estát
 | Certificado HTTPS | Let's Encrypt (certbot), se renueva solo; la IP ya no atiende, solo los dos dominios |
 | Código del backend | `/opt/taxiasiste/backend` (clon de `master`, dueño `taxiasiste`) |
 | Panel web compilado | `/opt/taxiasiste/web` |
+| App Android (APK) | `/opt/taxiasiste/descargas/taxiasiste.apk`, publicada en `https://app.taxiscerrobulnes.cl/descargas/taxiasiste.apk` (fuera de `/opt/taxiasiste/web`) |
 | Documentos subidos y caché | `/var/lib/taxiasiste/media`, `/var/lib/taxiasiste/cache` |
 | Configuración con claves | `/etc/taxiasiste/backend.env` (root:taxiasiste, permisos 640) |
 | Base de datos | PostgreSQL 16 local: base `taxiasiste_prod`, usuario `taxiasiste_app` |
@@ -99,9 +100,64 @@ sudo rsync -a --delete ~/web_nuevo/ /opt/taxiasiste/web/ && sudo chown -R taxias
 
 (Si falta `rsync`: `sudo apt install -y rsync`.)
 
+### App Android (APK)
+
+La app se compila en EAS (cuenta `miguelotis-team`) y el `.apk` se aloja **en este servidor**, porque los enlaces
+de descarga de EAS caducan (el del build 1.3.0 vence a los 14 días). Vive en `/opt/taxiasiste/descargas/`, **fuera** de `/opt/taxiasiste/web`
+(el `rsync --delete` del panel lo borraría) y se publica en `https://app.taxiscerrobulnes.cl/descargas/taxiasiste.apk`.
+Ese enlace no cambia nunca: en cada versión nueva solo se reemplaza el archivo.
+
+**Versión nueva.** Los comandos con `PS>` van en el PowerShell de tu computador; los demás, en la sesión del servidor.
+
+1. En `TaxiAsiste-Mobile`, subir `version` y `android.versionCode` de `app.json` (si no, Android no lo instala como
+   actualización) y compilar. El build tarda de unos minutos a varias horas (cola gratuita):
+
+   ```powershell
+   $env:EAS_CUENTA='equipo'; npx eas-cli build --profile preview-equipo --platform android
+   ```
+
+2. Con el enlace `.apk` del build terminado, bajarlo y anotar su tamaño y huella (PS>):
+
+   ```powershell
+   Invoke-WebRequest -Uri "<enlace del build>" -OutFile "$env:USERPROFILE\Downloads\TaxiAsiste.apk"
+   (Get-Item "$env:USERPROFILE\Downloads\TaxiAsiste.apk").Length; (Get-FileHash "$env:USERPROFILE\Downloads\TaxiAsiste.apk" -Algorithm SHA256).Hash
+   ```
+
+3. Subirlo al servidor (PS>). La frase de la llave se escribe de inmediato: si la conexión espera, el servidor la
+   cierra y `fail2ban` puede bloquear la IP una hora.
+
+   ```powershell
+   scp "$env:USERPROFILE\Downloads\TaxiAsiste.apk" taxiasiste-prod:taxiasiste.apk
+   ```
+
+4. En el servidor, comprobar que la huella coincide con la anotada y reemplazar el archivo. El `mv` es atómico: nadie
+   baja un archivo a medias.
+
+   ```bash
+   sha256sum ~/taxiasiste.apk
+   sudo install -o taxiasiste -g taxiasiste -m 644 ~/taxiasiste.apk /opt/taxiasiste/descargas/taxiasiste.apk.nuevo && sudo mv -f /opt/taxiasiste/descargas/taxiasiste.apk.nuevo /opt/taxiasiste/descargas/taxiasiste.apk && rm ~/taxiasiste.apk
+   ```
+
+5. Comprobar desde fuera: `curl -sI https://app.taxiscerrobulnes.cl/descargas/taxiasiste.apk` debe responder `200` con
+   el `Content-Length` del archivo nuevo.
+
+**Servidor nuevo (una sola vez):**
+
+```bash
+sudo install -d -o taxiasiste -g taxiasiste -m 755 /opt/taxiasiste/descargas
+sudo cp deploy/nginx-taxiasiste-descargas.conf /etc/nginx/snippets/taxiasiste-descargas.conf
+```
+
+El bloque del dominio del archivo base de nginx ya incluye ese snippet. Si el archivo de `/etc/nginx/sites-available/`
+fue reescrito por certbot, agregar a mano `include snippets/taxiasiste-descargas.conf;` debajo de su `server_name`,
+y luego `sudo nginx -t && sudo systemctl reload nginx`. Por último, poner en `/etc/taxiasiste/backend.env`
+`APK_DOWNLOAD_URL=https://app.taxiscerrobulnes.cl/descargas/taxiasiste.apk` y reiniciar el backend (ver «Cambiar la
+configuración con claves»). Con esa variable el panel muestra el botón «Descargar app» y los correos de bienvenida a
+conductores traen el enlace; vacía, no aparece ninguno de los dos.
+
 ### nginx
 
-Los archivos están en `deploy/` del repositorio. Después de copiarlos a `/etc/nginx/`:
+Los archivos están en `deploy/` del repositorio. Después de copiarlos a `/etc/nginx/` (los dos `nginx-taxiasiste-*.conf` de snippets van a `/etc/nginx/snippets/` sin el prefijo `nginx-`):
 
 ```bash
 sudo nginx -t && sudo systemctl reload nginx
