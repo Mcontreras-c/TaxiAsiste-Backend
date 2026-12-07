@@ -1,0 +1,11 @@
+# Ejecuta el respaldo de TaxiAsiste una vez. Lo dispara taxiasiste-respaldo.timer cada noche.
+# Se instala como /etc/systemd/system/taxiasiste-respaldo.service
+[Unit]
+Description=TaxiAsiste - respaldo de la base de datos y los documentos
+After=postgresql.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/respaldo-taxiasiste.sh
+Nice=10
+IOSchedulingClass=idle

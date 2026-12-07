@@ -1,0 +1,43 @@
+# API de TaxiAsiste (Gunicorn). Se instala como /etc/systemd/system/taxiasiste-backend.service
+# Se reinicia sola si se cae y al arrancar el servidor. Corre con un usuario del sistema sin acceso
+# de ingreso (taxiasiste), distinto del usuario administrativo (deploy).
+[Unit]
+Description=TaxiAsiste - API (Gunicorn)
+After=network.target postgresql.service
+Wants=postgresql.service
+
+[Service]
+Type=simple
+User=taxiasiste
+Group=taxiasiste
+WorkingDirectory=/opt/taxiasiste/backend
+# Variables de entorno (claves incluidas): fuera del repositorio, legibles solo por root y por el servicio.
+EnvironmentFile=/etc/taxiasiste/backend.env
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/opt/taxiasiste/backend/venv/bin/gunicorn taxiasiste.wsgi:application \
+    --bind 127.0.0.1:8000 \
+    --workers 4 \
+    --timeout 30 \
+    --graceful-timeout 20 \
+    --access-logfile - \
+    --error-logfile -
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=always
+RestartSec=3
+
+# Endurecimiento: el servicio solo puede escribir donde guarda documentos y cache.
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+ReadWritePaths=/var/lib/taxiasiste
+
+[Install]
+WantedBy=multi-user.target
