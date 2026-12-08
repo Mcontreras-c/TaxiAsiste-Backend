@@ -1,0 +1,20 @@
+# Tareas de cada minuto: reglas de la fila virtual y bloqueo automatico de la cuota semanal.
+# Lo dispara taxiasiste-tareas.timer. Se instala como /etc/systemd/system/taxiasiste-tareas.service
+[Unit]
+Description=TaxiAsiste - fila virtual y cobranza (una pasada)
+After=postgresql.service
+
+[Service]
+Type=oneshot
+User=taxiasiste
+Group=taxiasiste
+WorkingDirectory=/opt/taxiasiste/backend
+EnvironmentFile=/etc/taxiasiste/backend.env
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/opt/taxiasiste/backend/venv/bin/python manage.py retirar_inactivos_fila
+ExecStart=/opt/taxiasiste/backend/venv/bin/python manage.py cerrar_cobranza
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/taxiasiste

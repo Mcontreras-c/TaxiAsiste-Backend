@@ -16,8 +16,10 @@ from taxiasiste.usuarios.confirmacion import RequiereConfirmacion
 from taxiasiste.usuarios.permissions import EsAdministrador, ManejaDinero, VeSocios
 from taxiasiste.utils import campos
 
+from . import cobranza
 from .models import Bloqueo, Cuota, Socio, TesoreriaMovimiento
-from .serializers import BloqueoSerializer, CuotaSerializer, SocioSerializer, TesoreriaMovimientoSerializer
+from .serializers import (BloqueoSerializer, ConfigCobranzaSerializer, CuotaSerializer, SocioSerializer,
+                          TesoreriaMovimientoSerializer)
 
 
 class CuotaConMovimiento(APIException):
@@ -277,6 +279,25 @@ class TesoreriaMovimientoViewSet(ModelViewSet):
             'total_caja':      float(caja_anterior) + float(ingresos_mes) - float(egresos_mes),
         })
 
+    @action(detail=False, methods=['get', 'post'])
+    def configuracion(self, request):
+        """
+        Reglas de la cuota semanal.
+        Body (POST): { monto_semanal, dia_vencimiento (0=lunes), hora_vencimiento 'HH:MM', bloqueo_automatico }
+        """
+        if request.method == 'GET':
+            return Response(cobranza.datos_configuracion())
+        formulario = ConfigCobranzaSerializer(data=request.data)
+        if not formulario.is_valid():
+            primero = next(iter(formulario.errors.values()))[0]
+            return Response({**formulario.errors, 'detail': str(primero)}, status=400)
+        config = cobranza.guardar_configuracion(formulario.validated_data, request.user)
+        registrar(request, 'USUARIO', request.user.pk, 'COBRANZA_CONFIGURADA',
+                  detalle=f'${config.monto_semanal:.0f} · vence {cobranza.DIAS[config.dia_vencimiento]} '
+                          f'{config.hora_vencimiento:%H:%M} · bloqueo automático '
+                          f'{"activado" if config.bloqueo_automatico else "desactivado"}')
+        return Response(cobranza.datos_configuracion(config))
+
     @action(detail=False, methods=['post'])
     def pagar_movil(self, request):
         """
@@ -300,10 +321,9 @@ class TesoreriaMovimientoViewSet(ModelViewSet):
             return Response({'error': 'Socio no encontrado.'}, status=404)
 
         periodo_date = periodo
-        # Vencimiento: fin de esa semana (domingo)
-        vencimiento = periodo_date + timezone.timedelta(days=6)
+        vencimiento = cobranza.dia_de_vencimiento(periodo_date, cobranza.configuracion())
 
-        hoy = timezone.now().date()
+        hoy = cobranza.hoy()
         cuota = Cuota.objects.filter(socio=socio, periodo=periodo_date).first()
 
         if not cuota:
@@ -335,6 +355,7 @@ class TesoreriaMovimientoViewSet(ModelViewSet):
         mov.fecha            = hoy
         mov.save()
         _anotar_pago(request, cuota, estado_anterior)
+        cobranza.desbloquear_si_al_dia(socio)
 
         return Response({
             'message':    'Pago registrado correctamente.',
@@ -361,13 +382,9 @@ class TesoreriaMovimientoViewSet(ModelViewSet):
         except Socio.DoesNotExist:
             return Response({'error': 'Socio no encontrado.'}, status=404)
 
-        hoy = timezone.now().date()
+        hoy = cobranza.hoy()
         cuotas_atrasadas = list(
-            Cuota.objects.filter(
-                socio=socio,
-                estado_pago__in=['PENDIENTE', 'VENCIDO'],
-                fecha_vencimiento__lt=hoy,
-            ).order_by('periodo')
+            Cuota.objects.filter(cobranza.filtro_vencidas(), socio=socio).order_by('periodo')
         )
 
         if not cuotas_atrasadas:
@@ -395,16 +412,7 @@ class TesoreriaMovimientoViewSet(ModelViewSet):
             total_pagado += float(cuota.monto)
             movimientos_ids.append(mov.id_movimiento)
 
-        # Desactivar todos los bloqueos CUOTA_VENCIDA activos del socio
-        Bloqueo.objects.filter(socio=socio, activo=1, tipo_bloqueo='CUOTA_VENCIDA').update(
-            activo=0, fecha_fin=hoy
-        )
-
-        # Reactivar socio solo si no tiene otros bloqueos activos
-        tiene_otros_bloqueos = Bloqueo.objects.filter(socio=socio, activo=1).exists()
-        if not tiene_otros_bloqueos:
-            socio.estado_socio = 'ACTIVO'
-            socio.save(update_fields=['estado_socio'])
+        cobranza.desbloquear_si_al_dia(socio)
 
         return Response({
             'message':       f'{len(cuotas_atrasadas)} cuota(s) pagada(s). Socio desbloqueado.',
@@ -422,7 +430,8 @@ class TesoreriaMovimientoViewSet(ModelViewSet):
         Body: { id_cuota }
         """
         id_cuota = campos.dato(request.data, 'id_cuota', campos.entero_positivo, requerido=True)
-        hoy = timezone.now().date()
+        hoy = cobranza.hoy()
+        config = cobranza.configuracion()
 
         with transaction.atomic():
             # Bloqueo de la fila: dos toques seguidos no anulan dos veces.
@@ -449,19 +458,13 @@ class TesoreriaMovimientoViewSet(ModelViewSet):
                     fecha=hoy,
                 )
 
-            vencida = cuota.fecha_vencimiento < hoy
+            vencida = cobranza.momento_limite(cuota.fecha_vencimiento, config) <= cobranza.ahora_chile()
             cuota.estado_pago = 'VENCIDO' if vencida else 'PENDIENTE'
             cuota.fecha_pago = None
             cuota.save(update_fields=['estado_pago', 'fecha_pago'])
 
             if vencida and socio.estado_socio != 'INACTIVO':
-                if not Bloqueo.objects.filter(socio=socio, activo=1, tipo_bloqueo='CUOTA_VENCIDA').exists():
-                    Bloqueo.objects.create(
-                        socio=socio, usuario_registra=request.user, tipo_bloqueo='CUOTA_VENCIDA',
-                        motivo=f'Pago anulado de la cuota del {cuota.periodo}', fecha_inicio=hoy, activo=1,
-                    )
-                socio.estado_socio = 'BLOQUEADO'
-                socio.save(update_fields=['estado_socio'])
+                cobranza.bloquear_por_cuota(socio, f'Pago anulado de la cuota del {cuota.periodo}', request.user)
 
             registrar(request, 'CUOTA', cuota.id_cuota, 'PAGO_ANULADO', anterior='PAGADO',
                       nuevo=cuota.estado_pago, detalle=_detalle_cuota(cuota))
@@ -503,6 +506,7 @@ class TesoreriaMovimientoViewSet(ModelViewSet):
         )
         mov.save()
         _anotar_pago(request, cuota, estado_anterior)
+        cobranza.desbloquear_si_al_dia(cuota.socio)
 
         return Response({
             'message': 'Cuota pagada registrada correctamente.',

@@ -1,3 +1,5 @@
+import datetime
+
 from django.db import models
 
 from taxiasiste.utils.campos import formatear_rut
@@ -121,6 +123,31 @@ class Bloqueo(models.Model):
     def __str__(self):
         estado = 'vigente' if self.activo else 'levantado'
         return f'Bloqueo {self.tipo_bloqueo} — {self.socio} ({estado})'
+
+
+class ConfigCobranza(models.Model):
+    """Reglas de la cuota semanal. Una sola fila (id 1), la edita el Tesorero."""
+
+    id_config = models.SmallIntegerField(primary_key=True, default=1)
+    monto_semanal = models.DecimalField(max_digits=10, decimal_places=2, default=7000)
+    dia_vencimiento = models.SmallIntegerField(default=4, db_comment='0=lunes ... 6=domingo')
+    hora_vencimiento = models.TimeField(default=datetime.time(12, 0))
+    bloqueo_automatico = models.BooleanField(default=False)
+    regla_desde = models.DateTimeField(blank=True, null=True)
+    ultimo_cierre = models.DateField(blank=True, null=True)
+    usuario_actualiza = models.ForeignKey(
+        'usuarios.Usuario',
+        models.DO_NOTHING,
+        db_column='id_usuario_actualiza',
+        blank=True,
+        null=True,
+        related_name='+',
+    )
+    fecha_actualizacion = models.DateTimeField(blank=True, null=True)
+
+    class Meta:
+        managed = False
+        db_table = 'CONFIG_COBRANZA'
 
 
 class TesoreriaMovimiento(models.Model):

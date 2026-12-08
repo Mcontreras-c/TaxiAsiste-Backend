@@ -43,6 +43,12 @@ $env:ATENCION_DESDE='00:00'; $env:ATENCION_HASTA='23:59'; .\scripts\entorno_loca
 ```
 Las reservas siguen siendo para hoy o mañana, con recogidas de 06:00 a 18:00.
 
+## Cobranza semanal del Tesorero
+El usuario `tesorero` entra en la app y ve quién falta por pagar. Desde el cuadro amarillo cambia el monto, el día y la hora límite (hora de Chile) y activa el **bloqueo automático**, que parte apagado.
+- El bloqueo lo aplica `manage.py cerrar_cobranza`, que el temporizador de `levantar_local.ps1` ejecuta cada minuto junto con el de la fila. Si ese temporizador ya estaba abierto de antes, ciérralo (`detener_local.ps1`) y vuelve a levantar.
+- Cambiar el plazo nunca bloquea por una hora que ya pasó; cada semana se cierra una sola vez.
+- Para volver a empezar la prueba: `levantar_local.ps1 -ReiniciarBD` (borra la base de demostración).
+
 ## Respaldo de la base de datos
 ```powershell
 .\venv\Scripts\python.exe scripts\entorno_local\respaldo_local.py            # respalda la base y los documentos en C:\TaxiAsisteAPP\respaldos

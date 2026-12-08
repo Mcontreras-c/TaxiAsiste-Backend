@@ -63,7 +63,8 @@ jobs:
             migrar_solicitudes_origen_latlng_postgres \
             migrar_reservas_postgres \
             migrar_fila_inactividad_llamado_postgres \
-            migrar_cotizaciones_postgres; do
+            migrar_cotizaciones_postgres \
+            migrar_cobranza_config_postgres; do
             echo "== $f"
             psql -h localhost -U postgres -d taxiasiste_test -v ON_ERROR_STOP=1 -q -f "scripts/$f.sql"
           done

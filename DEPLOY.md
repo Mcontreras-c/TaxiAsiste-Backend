@@ -77,6 +77,23 @@ sudo -H -u taxiasiste bash -c 'set -a; . /etc/taxiasiste/backend.env; set +a; ex
 
 El esquema base `create_business_schema_postgres.sql` se corre **una sola vez** (no es repetible).
 
+### Temporizador (fila virtual y cobranza)
+
+`taxiasiste-tareas.timer` corre cada minuto: saca de la fila a los móviles inactivos y aplica el
+bloqueo automático de la cuota semanal. Se instala **una sola vez**, después de aplicar
+`migrar_cobranza_config_postgres.sql`:
+
+```bash
+sudo install -m 644 /opt/taxiasiste/backend/deploy/taxiasiste-tareas.service /opt/taxiasiste/backend/deploy/taxiasiste-tareas.timer /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now taxiasiste-tareas.timer
+systemctl list-timers taxiasiste-tareas.timer
+journalctl -u taxiasiste-tareas.service --since "10 min ago"
+```
+
+El bloqueo automático parte **apagado**: solo actúa cuando el Tesorero lo activa desde la app.
+Para detener todo bloqueo automático: apagarlo desde la app, o `sudo systemctl stop taxiasiste-tareas.timer`.
+
 ### Panel web
 
 Se compila en el computador de quien despliega, con la API en el mismo origen (`/api`):

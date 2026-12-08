@@ -1,0 +1,11 @@
+# Ejecuta taxiasiste-tareas.service cada minuto.
+# Se instala como /etc/systemd/system/taxiasiste-tareas.timer
+[Unit]
+Description=TaxiAsiste - fila virtual y cobranza (cada minuto)
+
+[Timer]
+OnCalendar=*-*-* *:*:00
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target

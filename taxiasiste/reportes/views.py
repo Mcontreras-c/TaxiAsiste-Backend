@@ -4,6 +4,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.viewsets import ReadOnlyModelViewSet
 
+from taxiasiste.socios import cobranza
 from taxiasiste.socios.models import Bloqueo, Cuota, Socio
 from taxiasiste.moviles.models import Movil
 from taxiasiste.solicitudes.models import Solicitud
@@ -62,10 +63,7 @@ def dashboard(request):
     ).count()
 
     cuotas_pendientes = Cuota.objects.filter(estado_pago='PENDIENTE').count()
-    cuotas_vencidas = Cuota.objects.filter(
-        estado_pago__in=['PENDIENTE', 'VENCIDO'],
-        fecha_vencimiento__lt=hoy,
-    ).count()
+    cuotas_vencidas = Cuota.objects.filter(cobranza.filtro_vencidas()).count()
 
     return Response({
         'socios': {
@@ -151,15 +149,15 @@ def resumen_tesorero(request):
         for c in Cuota.objects.filter(periodo=periodo_date)
     }
 
-    # Cuotas vencidas (PENDIENTE/VENCIDO con fecha pasada) por socio
-    hoy = timezone.now().date()
+    # Cuotas con el plazo cumplido y sin pagar, por socio
     from django.db.models import Count, Sum
+    config = cobranza.configuracion()
     vencidas_por_socio = {
-        row['socio_id']: row['total']
+        row['socio_id']: row
         for row in Cuota.objects
-            .filter(estado_pago__in=['PENDIENTE', 'VENCIDO'], fecha_vencimiento__lt=hoy)
+            .filter(cobranza.filtro_vencidas(config))
             .values('socio_id')
-            .annotate(total=Count('id_cuota'))
+            .annotate(total=Count('id_cuota'), suma=Sum('monto'))
     }
 
     # Monto total adeudado (todas las cuotas sin pagar, vencidas o no) por socio —
@@ -187,7 +185,8 @@ def resumen_tesorero(request):
             'monto':           float(cuota.monto) if cuota else 0,
             'estado_pago':     cuota.estado_pago if cuota else 'SIN_CUOTA',
             'fecha_pago':      cuota.fecha_pago if cuota else None,
-            'cuotas_vencidas': vencidas_por_socio.get(m.socio_id, 0),
+            'cuotas_vencidas': vencidas_por_socio.get(m.socio_id, {}).get('total', 0),
+            'monto_vencido': float(vencidas_por_socio.get(m.socio_id, {}).get('suma') or 0),
             'monto_adeudado': adeudado_por_socio.get(m.socio_id, 0),
         })
 
@@ -203,6 +202,9 @@ def resumen_tesorero(request):
         'pendientes':      pendientes,
         'cobrado':         cobrado_total,
         'porcentaje':      round((pagados / len(detalle) * 100) if detalle else 0, 1),
+        'vence':           cobranza.limite_de(periodo_date, config).isoformat(),
+        'vencida':         cobranza.limite_de(periodo_date, config) <= cobranza.ahora_chile(),
+        'configuracion':   cobranza.datos_configuracion(config),
         'detalle':         detalle,
     })
 
@@ -211,87 +213,28 @@ def resumen_tesorero(request):
 @permission_classes([IsAuthenticated, ManejaDinero])
 def cerrar_semana(request):
     """
-    Cierra la semana de cobranza: las cuotas ya marcadas PAGADO quedan tal
-    cual (ese dinero ya se registró en tesorería al momento del pago); todos
-    los móviles/socios sin cuota PAGADO para esa semana quedan VENCIDO y su
-    socio se bloquea (bloqueo acumulativo — cada semana sin pago suma un
-    bloqueo/cuota nueva, igual que hace bloquear_por_no_pago).
+    Cierra a mano la semana de cobranza, una vez cumplido su plazo: los socios sin cuota pagada
+    (ni exenta) quedan con la cuota VENCIDO y bloqueados.
     Body: { periodo: 'YYYY-MM-DD' (lunes de la semana), tarifa: number }
     """
-    from datetime import date, timedelta
-
-    from taxiasiste.socios.models import Bloqueo
-    from taxiasiste.moviles.models import Movil
-    from taxiasiste.utils.oracle_seq import nextval
-
     periodo_date = campos.dato(request.data, 'periodo', campos.fecha_iso)
     tarifa = campos.dato(request.data, 'tarifa', campos.monto)
     if not periodo_date or not tarifa:
         return Response({'error': 'periodo y tarifa son requeridos.'}, status=400)
     periodo_str = periodo_date.isoformat()
-    vencimiento = periodo_date + timedelta(days=6)
-    hoy = timezone.now().date()
 
-    moviles = Movil.objects.exclude(estado_operativo='INACTIVO').select_related('socio')
-    cuotas_semana = {c.socio_id: c for c in Cuota.objects.filter(periodo=periodo_date)}
+    config = cobranza.configuracion()
+    plazo = cobranza.limite_de(periodo_date, config)
+    if cobranza.ahora_chile() < plazo:
+        mensaje = f'Esta semana todavía no vence: el plazo es el {cobranza.texto_plazo(plazo)}.'
+        return Response({'error': mensaje, 'detail': mensaje}, status=400)
 
-    recaudado = 0.0
-    socios_bloqueados = 0
-    cuotas_vencidas_count = 0
-    procesados = set()
-
-    for m in moviles:
-        socio = m.socio
-        if socio.id_socio in procesados:
-            continue
-        procesados.add(socio.id_socio)
-
-        cuota = cuotas_semana.get(socio.id_socio)
-
-        if cuota and cuota.estado_pago == 'PAGADO':
-            recaudado += float(cuota.monto)
-            continue
-
-        if not cuota:
-            cuota = Cuota()
-            cuota.id_cuota = nextval('seq_cuotas')
-            cuota.socio = socio
-            cuota.periodo = periodo_date
-            cuota.monto = tarifa
-            cuota.fecha_vencimiento = vencimiento
-            cuota.estado_pago = 'VENCIDO'
-            cuota.save()
-        elif cuota.estado_pago != 'VENCIDO':
-            cuota.estado_pago = 'VENCIDO'
-            cuota.save(update_fields=['estado_pago'])
-        cuotas_vencidas_count += 1
-
-        ya_bloqueado = Bloqueo.objects.filter(socio=socio, activo=1, tipo_bloqueo='CUOTA_VENCIDA').exists()
-        if not ya_bloqueado:
-            bloqueo = Bloqueo()
-            bloqueo.id_bloqueo = nextval('seq_bloqueos')
-            bloqueo.socio = socio
-            bloqueo.motivo = f'Cierre de semana sin pago — {periodo_str}'
-            bloqueo.tipo_bloqueo = 'CUOTA_VENCIDA'
-            bloqueo.fecha_inicio = hoy
-            bloqueo.activo = 1
-            bloqueo.save()
-            socios_bloqueados += 1
-
-        if socio.estado_socio != 'BLOQUEADO':
-            socio.estado_socio = 'BLOQUEADO'
-            socio.save(update_fields=['estado_socio'])
-
+    resultado = cobranza.cerrar(periodo_date, tarifa, f'Cierre de semana sin pago — {periodo_str}', config)
     registrar(request, 'USUARIO', request.user.pk, 'CIERRE_SEMANA',
-              detalle=f'Semana {periodo_str}, tarifa ${tarifa:.0f}: recaudado ${recaudado:.0f}, '
-                      f'{cuotas_vencidas_count} cuota(s) vencida(s), {socios_bloqueados} socio(s) bloqueado(s)')
-    return Response({
-        'periodo':            periodo_str,
-        'recaudado':          recaudado,
-        'cuotas_vencidas':    cuotas_vencidas_count,
-        'socios_bloqueados':  socios_bloqueados,
-        'fecha':              hoy.isoformat(),
-    })
+              detalle=f'Semana {periodo_str}, tarifa ${tarifa:.0f}: recaudado ${resultado["recaudado"]:.0f}, '
+                      f'{resultado["cuotas_vencidas"]} cuota(s) vencida(s), '
+                      f'{resultado["socios_bloqueados"]} socio(s) bloqueado(s)')
+    return Response({'periodo': periodo_str, **resultado, 'fecha': cobranza.hoy().isoformat()})
 
 
 @api_view(['POST'])
@@ -306,7 +249,7 @@ def cerrar_periodo(request):
 
     hoy = timezone.now().date()
     cuotas_morosas = list(
-        Cuota.objects.filter(estado_pago='PENDIENTE', fecha_vencimiento__lt=hoy).select_related('socio')
+        Cuota.objects.filter(cobranza.filtro_vencidas(), estado_pago='PENDIENTE').select_related('socio')
     )
     total_vencidas = len(cuotas_morosas)
 
@@ -345,12 +288,8 @@ def cerrar_periodo(request):
 @api_view(['GET'])
 @permission_classes([IsAuthenticated, VeSocios])
 def cuotas_vencidas(request):
-    """Cuotas sin pagar con fecha de vencimiento pasada."""
-    hoy = timezone.now().date()
-    cuotas = Cuota.objects.filter(
-        estado_pago__in=['PENDIENTE', 'VENCIDO'],
-        fecha_vencimiento__lt=hoy,
-    ).select_related('socio').order_by('fecha_vencimiento')
+    """Cuotas sin pagar con el plazo cumplido."""
+    cuotas = Cuota.objects.filter(cobranza.filtro_vencidas()).select_related('socio').order_by('fecha_vencimiento')
     data = [
         {
             'id_cuota': c.id_cuota,

@@ -3,6 +3,7 @@ from rest_framework import serializers
 
 from taxiasiste.utils import campos
 
+from . import cobranza
 from .models import Bloqueo, Cuota, Socio, TesoreriaMovimiento
 
 
@@ -53,11 +54,10 @@ class SocioSerializer(campos.ReglasCamposMixin, serializers.ModelSerializer):
         return f'{obj.nombre} {obj.apellido}'
 
     def get_cuotas_vencidas(self, obj):
-        hoy = timezone.now().date()
-        return obj.cuotas.filter(
-            estado_pago__in=['PENDIENTE', 'VENCIDO'],
-            fecha_vencimiento__lt=hoy,
-        ).count()
+        # La condicion se arma una vez por respuesta, no una por socio.
+        if not hasattr(self, '_vencidas'):
+            self._vencidas = cobranza.filtro_vencidas()
+        return obj.cuotas.filter(self._vencidas).count()
 
 
 class CuotaSerializer(campos.ReglasCamposMixin, serializers.ModelSerializer):
@@ -79,6 +79,21 @@ class CuotaSerializer(campos.ReglasCamposMixin, serializers.ModelSerializer):
             'observacion',
         ]
         read_only_fields = ['id_cuota']
+
+
+class ConfigCobranzaSerializer(serializers.Serializer):
+    """Lo que el Tesorero puede cambiar de la cuota semanal."""
+
+    monto_semanal = serializers.CharField()
+    dia_vencimiento = serializers.IntegerField(
+        min_value=0, max_value=6,
+        error_messages={'invalid': 'Día inválido.', 'min_value': 'Día inválido.', 'max_value': 'Día inválido.'})
+    hora_vencimiento = serializers.TimeField(
+        input_formats=['%H:%M'], error_messages={'invalid': 'Hora inválida (use HH:MM, por ejemplo 12:00).'})
+    bloqueo_automatico = serializers.BooleanField()
+
+    def validate_monto_semanal(self, valor):
+        return campos.monto(valor)
 
 
 class BloqueoSerializer(campos.ReglasCamposMixin, serializers.ModelSerializer):

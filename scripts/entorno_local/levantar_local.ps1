@@ -606,13 +606,13 @@ if (Esperar 'http://127.0.0.1:8000/api/ping/' 120) { Ok 'Backend respondiendo en
 
 
 
-Paso 'Levantando el temporizador de la fila virtual (cada 1 minuto)'
+Paso 'Levantando el temporizador de la fila virtual y la cobranza (cada 1 minuto)'
 $timerActivo = Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { $_.CommandLine -match 'retirar_inactivos_fila' }
 if ($timerActivo) { Aviso 'El temporizador de la fila ya esta corriendo.' }
 else {
-    $cmd = "`$Host.UI.RawUI.WindowTitle='TaxiAsiste - Temporizador de la fila'; Set-Location '$Back'; while (`$true) { & '$Py' manage.py retirar_inactivos_fila; Start-Sleep -Seconds 60 }"
+    $cmd = "`$Host.UI.RawUI.WindowTitle='TaxiAsiste - Temporizador de la fila'; Set-Location '$Back'; while (`$true) { & '$Py' manage.py retirar_inactivos_fila; & '$Py' manage.py cerrar_cobranza; Start-Sleep -Seconds 60 }"
     Start-Process powershell -ArgumentList '-NoExit', '-NoProfile', '-WindowStyle', 'Minimized', '-Command', $cmd | Out-Null
-    Ok 'Cada minuto se ejecuta manage.py retirar_inactivos_fila (retira conductores inactivos y procesa llamados vencidos)'
+    Ok 'Cada minuto se ejecuta manage.py retirar_inactivos_fila (retira conductores inactivos y procesa llamados vencidos) y cerrar_cobranza (bloqueo al vencer la cuota)'
 }
 
 Paso 'Levantando el panel web (puerto 5173)'
