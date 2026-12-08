@@ -9,6 +9,7 @@ from rest_framework.response import Response
 from rest_framework.viewsets import ModelViewSet, ReadOnlyModelViewSet
 
 from taxiasiste.reportes.auditoria import AuditaEdicion
+from taxiasiste.socios.models import Bloqueo
 from taxiasiste.usuarios.confirmacion import RequiereConfirmacion
 from taxiasiste.usuarios.permissions import EsAdministrador, con_rol, rol_de
 
@@ -122,7 +123,17 @@ class FilaBaseViewSet(ModelViewSet):
             return qs.filter(estado='EN_ESPERA')
         return qs
 
+    def _mensaje_bloqueo(self, socio):
+        """Al conductor se le dice como resolverlo; a los demas solo que esta bloqueado, sin la deuda."""
+        if rol_de(self.request) != 'Conductor':
+            return 'Este móvil está bloqueado y no puede entrar a la fila.'
+        tipos = set(Bloqueo.objects.filter(socio=socio, activo=1).values_list('tipo_bloqueo', flat=True))
+        if tipos == {'CUOTA_VENCIDA'}:
+            return 'No puedes entrar a la fila: tienes cuotas sin pagar. Paga al Tesorero para volver.'
+        return 'No puedes entrar a la fila: estás bloqueado. Habla con la directiva.'
+
     def list(self, request, *args, **kwargs):
+        fila_logic.retirar_bloqueados()
         # Los llamados que se quedaron sin confirmar pasan al final (o se retiran) al
         # leer la fila, sin esperar a la siguiente pasada del comando programado
         # (que corre cada minuto): el plazo de 3 minutos queda exacto para el paletero
@@ -131,6 +142,7 @@ class FilaBaseViewSet(ModelViewSet):
         return super().list(request, *args, **kwargs)
 
     def retrieve(self, request, *args, **kwargs):
+        fila_logic.retirar_bloqueados()
         fila_logic.procesar_llamados_vencidos()
         return super().retrieve(request, *args, **kwargs)
 
@@ -142,6 +154,8 @@ class FilaBaseViewSet(ModelViewSet):
         """
         movil = serializer.validated_data['movil']
         self._exigir_movil_propio(movil)
+        if movil.socio.estado_socio == 'BLOQUEADO':
+            raise serializers.ValidationError({'detail': self._mensaje_bloqueo(movil.socio)})
         ya_activo = FilaBase.objects.filter(movil=movil, estado__in=['EN_ESPERA', 'LLAMADO']).exists()
         if ya_activo:
             raise serializers.ValidationError({'detail': 'Este móvil ya está en la fila.'})
@@ -157,7 +171,13 @@ class FilaBaseViewSet(ModelViewSet):
     @action(detail=True, methods=['post'])
     def llamar(self, request, pk=None):
         """Paletero llama al móvil → estado LLAMADO."""
+        fila_logic.retirar_bloqueados()
         entrada = self.get_object()
+        if entrada.motivo_salida == 'bloqueado':
+            return Response(
+                {'detail': 'Este móvil está bloqueado y salió de la fila.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
         if entrada.estado != 'EN_ESPERA':
             return Response(
                 {'detail': f'No se puede llamar un móvil en estado {entrada.estado}.'},
@@ -175,12 +195,19 @@ class FilaBaseViewSet(ModelViewSet):
         El conductor llamado pulsa "Voy". Solo el dueño del móvil. Si el plazo
         (FILA_LLAMADO_SEGUNDOS) ya se agotó, la consecuencia se aplica y responde 409.
         """
+        fila_logic.retirar_bloqueados()
         entrada = self.get_object()
         socio = getattr(request.user, 'socio', None)
         if socio is None or entrada.movil.socio_id != socio.id_socio:
             return Response(
                 {'detail': 'Solo el conductor de este móvil puede confirmar.'},
                 status=status.HTTP_403_FORBIDDEN,
+            )
+
+        if entrada.motivo_salida == 'bloqueado':
+            return Response(
+                {'detail': 'Quedaste bloqueado y saliste de la fila.'},
+                status=status.HTTP_409_CONFLICT,
             )
 
         entrada, resultado = fila_logic.confirmar_llamado(entrada.pk)

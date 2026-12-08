@@ -58,6 +58,7 @@ class FilaBase(models.Model):
         default='EN_ESPERA',
         db_comment='EN_ESPERA | LLAMADO | RETIRADO',
     )
+    # El sistema tambien escribe 'bloqueado' (ver fila_logic.retirar_bloqueados).
     motivo_salida = models.CharField(
         max_length=30, blank=True, null=True,
         db_comment="Por que la saco el sistema: 'inactividad' | 'no_respondio'. NULL si salio por accion de una persona.",
