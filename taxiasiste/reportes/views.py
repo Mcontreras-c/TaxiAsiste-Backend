@@ -1,4 +1,5 @@
-from django.utils import timezone
+from datetime import datetime, time, timedelta
+
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
@@ -45,7 +46,10 @@ class HistorialEventoViewSet(ReadOnlyModelViewSet):
 @permission_classes([IsAuthenticated, VeDashboard])
 def dashboard(request):
     """Resumen general para el panel principal."""
-    hoy = timezone.now().date()
+    # "Hoy" es el dia de Chile: la base guarda UTC y desde las 21:00 de aca alla ya es manana.
+    hoy = cobranza.hoy()
+    inicio = datetime.combine(hoy, time.min, tzinfo=cobranza.ZONA)
+    fin = inicio + timedelta(days=1)
 
     socios_activos = Socio.objects.filter(estado_socio='ACTIVO').count()
     socios_bloqueados = Socio.objects.filter(estado_socio='BLOQUEADO').count()
@@ -55,11 +59,11 @@ def dashboard(request):
     # ambos "movil ocupado con un servicio" para el resumen del panel.
     moviles_en_servicio = Movil.objects.filter(estado_operativo__in=['EN_SERVICIO', 'EN_VIAJE']).count()
 
-    solicitudes_hoy = Solicitud.objects.filter(fecha_hora__date=hoy).count()
+    solicitudes_hoy = Solicitud.objects.filter(fecha_hora__gte=inicio, fecha_hora__lt=fin).count()
     solicitudes_pendientes = Solicitud.objects.filter(estado='PENDIENTE').count()
     solicitudes_en_curso = Solicitud.objects.filter(estado__in=['ASIGNADO', 'EN_CURSO']).count()
     solicitudes_completadas_hoy = Solicitud.objects.filter(
-        estado='COMPLETADO', fecha_termino__date=hoy
+        estado='COMPLETADO', fecha_termino__gte=inicio, fecha_termino__lt=fin
     ).count()
 
     cuotas_pendientes = Cuota.objects.filter(estado_pago='PENDIENTE').count()
@@ -130,7 +134,7 @@ def resumen_tesorero(request):
     from django.db.models import Sum
     from taxiasiste.moviles.models import Movil
 
-    hoy = timezone.now().date()
+    hoy = cobranza.hoy()
     periodo_date = (campos.dato(request.query_params, 'periodo', campos.fecha_iso)
                     or hoy - timedelta(days=hoy.weekday()))
     periodo_str = periodo_date.isoformat()
@@ -247,7 +251,7 @@ def cerrar_periodo(request):
     from taxiasiste.socios.models import Bloqueo
     from taxiasiste.utils.oracle_seq import nextval
 
-    hoy = timezone.now().date()
+    hoy = cobranza.hoy()
     cuotas_morosas = list(
         Cuota.objects.filter(cobranza.filtro_vencidas(), estado_pago='PENDIENTE').select_related('socio')
     )

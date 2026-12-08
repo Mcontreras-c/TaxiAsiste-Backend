@@ -127,7 +127,7 @@ class SocioViewSet(AuditaEdicion, ModelViewSet):
         tipo_bloqueo = request.data.get('tipo_bloqueo') or 'DISCIPLINARIO'
         if tipo_bloqueo not in ('DISCIPLINARIO', 'MANUAL', 'OTRO'):
             return Response({'detail': 'Tipo de bloqueo inválido.'}, status=400)
-        hoy = timezone.now().date()
+        hoy = cobranza.hoy()
 
         ya_bloqueado = Bloqueo.objects.filter(socio=socio, activo=1).exists()
         if not ya_bloqueado:
@@ -157,7 +157,7 @@ class SocioViewSet(AuditaEdicion, ModelViewSet):
         no hay nada que pagar.
         """
         socio = self.get_object()
-        Bloqueo.objects.filter(socio=socio, activo=1).update(activo=0, fecha_fin=timezone.now().date())
+        Bloqueo.objects.filter(socio=socio, activo=1).update(activo=0, fecha_fin=cobranza.hoy())
         estado_anterior = socio.estado_socio
         socio.estado_socio = 'ACTIVO'
         socio.save(update_fields=['estado_socio'])
@@ -241,7 +241,7 @@ class TesoreriaMovimientoViewSet(ModelViewSet):
             'ingresos': float(ingresos),
             'egresos':  float(egresos),
             'balance':  float(ingresos - egresos),
-            'fecha':    timezone.now().date().isoformat(),
+            'fecha':    cobranza.hoy().isoformat(),
         })
 
     @action(detail=False, methods=['get'])
@@ -492,7 +492,7 @@ class TesoreriaMovimientoViewSet(ModelViewSet):
 
         estado_anterior = cuota.estado_pago
         cuota.estado_pago = 'PAGADO'
-        cuota.fecha_pago = timezone.now().date()
+        cuota.fecha_pago = cobranza.hoy()
         if observacion:
             cuota.observacion = observacion
         cuota.save()
@@ -504,7 +504,7 @@ class TesoreriaMovimientoViewSet(ModelViewSet):
             categoria='CUOTA',
             descripcion=f'Pago cuota {cuota.periodo} — {cuota.socio}',
             monto=cuota.monto,
-            fecha=timezone.now().date(),
+            fecha=cobranza.hoy(),
         )
         mov.save()
         _anotar_pago(request, cuota, estado_anterior)
