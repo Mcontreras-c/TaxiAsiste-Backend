@@ -112,10 +112,13 @@ scp -r dist taxiasiste-prod:~/web_nuevo
 ```
 
 ```bash
-sudo rsync -a --delete ~/web_nuevo/ /opt/taxiasiste/web/ && sudo chown -R taxiasiste:taxiasiste /opt/taxiasiste/web && rm -r ~/web_nuevo
+sudo rsync -a --delete --chmod=D755,F644 ~/web_nuevo/ /opt/taxiasiste/web/ && sudo chown -R taxiasiste:taxiasiste /opt/taxiasiste/web && rm -r ~/web_nuevo
 ```
 
 (Si falta `rsync`: `sudo apt install -y rsync`.)
+
+`--chmod` es necesario: lo que se copia desde Windows llega con permisos que dejarían la carpeta del panel
+escribible por cualquier cuenta del servidor. Se comprueba con `find /opt/taxiasiste/web -perm -o+w` (no debe listar nada).
 
 ### App Android (APK)
 
