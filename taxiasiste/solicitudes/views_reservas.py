@@ -12,6 +12,7 @@ from rest_framework.response import Response
 from rest_framework.viewsets import GenericViewSet
 from rest_framework import mixins
 
+from taxiasiste.moviles import bloqueo
 from taxiasiste.moviles.models import Movil
 from taxiasiste.utils import campos
 from taxiasiste.views import DIRECTIONS_URL, _resolver_punto, calcular_tarifa_estimada
@@ -51,6 +52,21 @@ def _movil_del_conductor(usuario):
     if socio is None or socio.estado_socio != 'ACTIVO':
         return None
     return socio.moviles.exclude(estado_operativo__in=['BLOQUEADO']).order_by('id_movil').first()
+
+
+def _sin_movil(usuario):
+    """Por que no puede tomar reservas."""
+    socio = getattr(usuario, 'socio', None)
+    if socio is not None and (socio.estado_socio == 'BLOQUEADO'
+                              or socio.moviles.filter(estado_operativo='BLOQUEADO').exists()):
+        return bloqueo.mensaje_conductor(socio, 'tomar reservas')
+    return 'Tu cuenta no tiene un móvil disponible para tomar reservas.'
+
+
+def _es_suya(usuario, reserva):
+    """Aunque este bloqueado, la reserva sigue siendo suya: puede verla, soltarla o terminarla."""
+    socio = getattr(usuario, 'socio', None)
+    return socio is not None and reserva.movil is not None and reserva.movil.socio_id == socio.pk
 
 
 def _duracion_hacia_hospital(lat, lng, recogida):
@@ -116,7 +132,7 @@ def _liberar_movil(movil):
         return
     if movil.solicitudes.filter(estado__in=['ASIGNADO', 'EN_CURSO']).exists():
         return
-    movil.estado_operativo = 'DISPONIBLE'
+    movil.estado_operativo = bloqueo.estado_al_quedar_libre(movil)
     movil.save(update_fields=['estado_operativo'])
 
 
@@ -252,12 +268,13 @@ class ReservaViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, GenericVi
         abiertas = agenda_conductor.carreras_abiertas(movil, ahora) if movil and candidatas else []
         ocupadas = agenda_conductor.recogidas_que_cuentan(movil, ahora) if movil else []
 
+        sin_movil = _sin_movil(request.user) if movil is None and candidatas else None
         resultado = []
         for r in candidatas:
             item = ReservaSerializer(r, context={'ocultar_pasajero': True}).data
             motivo = None
             if movil is None:
-                motivo = 'Tu cuenta no tiene un móvil disponible para tomar reservas.'
+                motivo = sin_movil
             else:
                 choque = _choque_con(r, activas)
                 carrera = agenda_conductor.carrera_que_choca(r, abiertas)
@@ -276,16 +293,16 @@ class ReservaViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, GenericVi
     @action(detail=False, methods=['get'])
     def mias(self, request):
         """Reservas activas del conductor (asignadas o en camino), con datos del pasajero."""
-        movil = _movil_del_conductor(request.user)
-        qs = self._activas_de(movil) if movil else []
+        socio = getattr(request.user, 'socio', None)
+        qs = self.get_queryset().filter(
+            movil__socio=socio, estado__in=Reserva.ESTADOS_ACTIVOS) if socio else []
         return Response(ReservaSerializer(qs, many=True).data)
 
     @action(detail=True, methods=['post'])
     def tomar(self, request, pk=None):
         movil = _movil_del_conductor(request.user)
-        if movil is None:
-            return Response({'detail': 'Tu cuenta no tiene un móvil disponible para tomar reservas.'},
-                            status=status.HTTP_403_FORBIDDEN)
+        if movil is None or movil.socio.estado_socio == 'BLOQUEADO':
+            return Response({'detail': _sin_movil(request.user)}, status=status.HTTP_403_FORBIDDEN)
 
         with transaction.atomic():
             # Se bloquea el movil (serializa las tomas de un mismo conductor:
@@ -335,14 +352,14 @@ class ReservaViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, GenericVi
         horas antes de la recogida no hay consecuencia; despues se registra
         como SOLTADA_TARDE (base del registro de incumplimientos).
         """
-        movil = _movil_del_conductor(request.user)
         with transaction.atomic():
             reserva = Reserva.objects.select_for_update().get(pk=self.get_object().pk)
-            if movil is None or reserva.movil_id != movil.pk:
+            if not _es_suya(request.user, reserva):
                 return Response({'detail': 'Esta reserva no es tuya.'}, status=status.HTTP_403_FORBIDDEN)
             if reserva.estado != 'ASIGNADA':
                 return Response({'detail': 'Solo se puede soltar una reserva que aún no está en camino.'},
                                 status=status.HTTP_409_CONFLICT)
+            movil = reserva.movil
 
             limite = timedelta(hours=settings.RESERVA_SOLTAR_SIN_PENALIZACION_H)
             tarde = reservas_logic.aware(reserva.fecha_hora_recogida) - timezone.now() < limite
@@ -368,6 +385,9 @@ class ReservaViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, GenericVi
             reserva = self._reserva_propia(request)
             if isinstance(reserva, Response):
                 return reserva
+            if bloqueo.esta_bloqueado(reserva.movil):
+                return Response({'detail': bloqueo.mensaje_conductor(reserva.movil.socio, 'salir a una reserva')},
+                                status=status.HTTP_403_FORBIDDEN)
             if reserva.estado != 'ASIGNADA':
                 return Response({'detail': 'Solo puedes salir a una reserva que tienes asignada.'},
                                 status=status.HTTP_409_CONFLICT)
@@ -499,10 +519,9 @@ class ReservaViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, GenericVi
     # ---------------------------------------------------------------- Interno
 
     def _reserva_propia(self, request):
-        """Reserva (bloqueada) que pertenece al movil del conductor, o un Response de error."""
-        movil = _movil_del_conductor(request.user)
+        """Reserva (tomada con candado) que pertenece al conductor, o un Response de error."""
         reserva = Reserva.objects.select_for_update().get(pk=self.get_object().pk)
-        if movil is None or reserva.movil_id != movil.pk:
+        if not _es_suya(request.user, reserva):
             return Response({'detail': 'Esta reserva no es tuya.'}, status=status.HTTP_403_FORBIDDEN)
         return reserva
 

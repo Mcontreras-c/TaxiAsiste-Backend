@@ -3,6 +3,10 @@ from django.db import models
 from taxiasiste.utils.oracle_seq import nextval
 
 
+# Un movil esta en linea si reporto su ubicacion hace menos de esto.
+SEGUNDOS_ONLINE = 45
+
+
 class Movil(models.Model):
     id_movil = models.FloatField(primary_key=True)
     socio = models.ForeignKey(
@@ -58,7 +62,7 @@ class FilaBase(models.Model):
         default='EN_ESPERA',
         db_comment='EN_ESPERA | LLAMADO | RETIRADO',
     )
-    # El sistema tambien escribe 'bloqueado' (ver fila_logic.retirar_bloqueados).
+    # El sistema tambien escribe 'bloqueado' (ver bloqueo.retirar_de_la_fila).
     motivo_salida = models.CharField(
         max_length=30, blank=True, null=True,
         db_comment="Por que la saco el sistema: 'inactividad' | 'no_respondio'. NULL si salio por accion de una persona.",

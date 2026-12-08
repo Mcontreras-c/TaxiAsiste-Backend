@@ -47,7 +47,7 @@ Las reservas siguen siendo para hoy o mañana, con recogidas de 06:00 a 18:00.
 El usuario `tesorero` entra en la app y ve quién falta por pagar. Desde el cuadro amarillo cambia el monto, el día y la hora límite (hora de Chile) y activa el **bloqueo automático**, que parte apagado.
 - El bloqueo lo aplica `manage.py cerrar_cobranza`, que el temporizador de `levantar_local.ps1` ejecuta cada minuto junto con el de la fila. Si ese temporizador ya estaba abierto de antes, ciérralo (`detener_local.ps1`) y vuelve a levantar.
 - Cambiar el plazo nunca bloquea por una hora que ya pasó; cada semana se cierra una sola vez.
-- Un socio bloqueado (por cuota o a mano) no puede entrar a la fila y, si ya estaba, sale de ella. Un llamado que ya confirmó con "Voy" lo termina.
+- Un bloqueado (por cuota, a mano o con el vehículo bloqueado) **no puede trabajar**: no se conecta, no entra a la fila (y sale si estaba), no ve ni recibe viajes y no toma reservas; las que tenía y aún no partían quedan libres. Solo termina lo que ya venía haciendo (viaje asignado, reserva en camino o llamado confirmado con "Voy").
 - Para volver a empezar la prueba: `levantar_local.ps1 -ReiniciarBD` (borra la base de demostración).
 
 ## Respaldo de la base de datos

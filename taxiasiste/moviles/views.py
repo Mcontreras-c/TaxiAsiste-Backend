@@ -1,5 +1,6 @@
 from datetime import timedelta
 
+from django.db.models import Q
 from django.utils import timezone
 from rest_framework import serializers, status
 from rest_framework.decorators import action
@@ -9,17 +10,13 @@ from rest_framework.response import Response
 from rest_framework.viewsets import ModelViewSet, ReadOnlyModelViewSet
 
 from taxiasiste.reportes.auditoria import AuditaEdicion
-from taxiasiste.socios.models import Bloqueo
 from taxiasiste.usuarios.confirmacion import RequiereConfirmacion
 from taxiasiste.usuarios.permissions import EsAdministrador, con_rol, rol_de
 
-from . import fila_logic
-from .models import FilaBase, Movil, UbicacionActual
+from . import bloqueo, fila_logic
+from .models import SEGUNDOS_ONLINE, FilaBase, Movil, UbicacionActual
 from .permissions import EsPropietarioDelMovilOStaff
 from .serializers import FilaBaseSerializer, MovilSerializer, UbicacionActualSerializer
-
-SEGUNDOS_ONLINE = 45
-
 
 class MovilViewSet(AuditaEdicion, ModelViewSet):
     auditoria_tipo = 'MOVIL'
@@ -41,7 +38,7 @@ class MovilViewSet(AuditaEdicion, ModelViewSet):
     @action(detail=False, methods=['get'])
     def disponibles(self, request):
         """Lista móviles con estado DISPONIBLE."""
-        qs = self.queryset.filter(estado_operativo='DISPONIBLE')
+        qs = self.queryset.filter(estado_operativo='DISPONIBLE').exclude(socio__estado_socio='BLOQUEADO')
         return Response(self.get_serializer(qs, many=True).data)
 
     @action(detail=True, methods=['post'])
@@ -61,8 +58,9 @@ class MovilViewSet(AuditaEdicion, ModelViewSet):
     def desconectar(self, request, pk=None):
         """El conductor cierra sesion / sale de servicio → móvil pasa a INACTIVO."""
         movil = self.get_object()
-        movil.estado_operativo = 'INACTIVO'
-        movil.save(update_fields=['estado_operativo'])
+        if movil.estado_operativo != 'BLOQUEADO':  # salir de la app no levanta un bloqueo
+            movil.estado_operativo = 'INACTIVO'
+            movil.save(update_fields=['estado_operativo'])
         return Response(self.get_serializer(movil).data, status=status.HTTP_200_OK)
 
     @action(detail=True, methods=['post'])
@@ -80,6 +78,14 @@ class MovilViewSet(AuditaEdicion, ModelViewSet):
             .order_by('-fecha_hora')
             .first()
         )
+        # Bloqueado no se conecta; si lleva un viaje, puede reabrir la app para terminarlo.
+        if movil.estado_operativo == 'BLOQUEADO' or (solicitud_activa is None and bloqueo.esta_bloqueado(movil)):
+            if movil.estado_operativo == 'DISPONIBLE':
+                movil.estado_operativo = 'INACTIVO'
+                movil.save(update_fields=['estado_operativo'])
+            detalle = (bloqueo.mensaje_conductor(movil.socio, 'conectarte') if rol_de(request) == 'Conductor'
+                       else f'El móvil {movil.patente} está bloqueado y no puede trabajar.')
+            return Response({'detail': detalle}, status=status.HTTP_403_FORBIDDEN)
         if solicitud_activa is None:
             movil.estado_operativo = 'DISPONIBLE'
         elif solicitud_activa.estado == 'EN_CURSO':
@@ -123,17 +129,8 @@ class FilaBaseViewSet(ModelViewSet):
             return qs.filter(estado='EN_ESPERA')
         return qs
 
-    def _mensaje_bloqueo(self, socio):
-        """Al conductor se le dice como resolverlo; a los demas solo que esta bloqueado, sin la deuda."""
-        if rol_de(self.request) != 'Conductor':
-            return 'Este móvil está bloqueado y no puede entrar a la fila.'
-        tipos = set(Bloqueo.objects.filter(socio=socio, activo=1).values_list('tipo_bloqueo', flat=True))
-        if tipos == {'CUOTA_VENCIDA'}:
-            return 'No puedes entrar a la fila: tienes cuotas sin pagar. Paga al Tesorero para volver.'
-        return 'No puedes entrar a la fila: estás bloqueado. Habla con la directiva.'
-
     def list(self, request, *args, **kwargs):
-        fila_logic.retirar_bloqueados()
+        bloqueo.retirar_de_la_fila()
         # Los llamados que se quedaron sin confirmar pasan al final (o se retiran) al
         # leer la fila, sin esperar a la siguiente pasada del comando programado
         # (que corre cada minuto): el plazo de 3 minutos queda exacto para el paletero
@@ -142,7 +139,7 @@ class FilaBaseViewSet(ModelViewSet):
         return super().list(request, *args, **kwargs)
 
     def retrieve(self, request, *args, **kwargs):
-        fila_logic.retirar_bloqueados()
+        bloqueo.retirar_de_la_fila()
         fila_logic.procesar_llamados_vencidos()
         return super().retrieve(request, *args, **kwargs)
 
@@ -154,8 +151,11 @@ class FilaBaseViewSet(ModelViewSet):
         """
         movil = serializer.validated_data['movil']
         self._exigir_movil_propio(movil)
-        if movil.socio.estado_socio == 'BLOQUEADO':
-            raise serializers.ValidationError({'detail': self._mensaje_bloqueo(movil.socio)})
+        if bloqueo.esta_bloqueado(movil):
+            # La deuda solo se le dice al propio conductor.
+            detalle = (bloqueo.mensaje_conductor(movil.socio, 'entrar a la fila') if rol_de(self.request) == 'Conductor'
+                       else 'Este móvil está bloqueado y no puede entrar a la fila.')
+            raise serializers.ValidationError({'detail': detalle})
         ya_activo = FilaBase.objects.filter(movil=movil, estado__in=['EN_ESPERA', 'LLAMADO']).exists()
         if ya_activo:
             raise serializers.ValidationError({'detail': 'Este móvil ya está en la fila.'})
@@ -171,7 +171,7 @@ class FilaBaseViewSet(ModelViewSet):
     @action(detail=True, methods=['post'])
     def llamar(self, request, pk=None):
         """Paletero llama al móvil → estado LLAMADO."""
-        fila_logic.retirar_bloqueados()
+        bloqueo.retirar_de_la_fila()
         entrada = self.get_object()
         if entrada.motivo_salida == 'bloqueado':
             return Response(
@@ -195,7 +195,7 @@ class FilaBaseViewSet(ModelViewSet):
         El conductor llamado pulsa "Voy". Solo el dueño del móvil. Si el plazo
         (FILA_LLAMADO_SEGUNDOS) ya se agotó, la consecuencia se aplica y responde 409.
         """
-        fila_logic.retirar_bloqueados()
+        bloqueo.retirar_de_la_fila()
         entrada = self.get_object()
         socio = getattr(request.user, 'socio', None)
         if socio is None or entrada.movil.socio_id != socio.id_socio:
@@ -262,6 +262,9 @@ class UbicacionActualViewSet(ReadOnlyModelViewSet):
             UbicacionActual.objects
             .select_related('movil__socio')
             .filter(actualizado_en__gte=limite)
+            # Un bloqueado no esta trabajando: solo se ve mientras termina un servicio.
+            .exclude(Q(movil__socio__estado_socio='BLOQUEADO')
+                     & ~Q(movil__estado_operativo__in=['EN_SERVICIO', 'EN_VIAJE']))
         )
 
         # Un conductor con un viaje activo solo ve su propio movil: no debe

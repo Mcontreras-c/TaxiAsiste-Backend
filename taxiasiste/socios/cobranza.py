@@ -9,6 +9,7 @@ from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 
+from taxiasiste.moviles import bloqueo as movil_bloqueo
 from taxiasiste.moviles.models import Movil
 from taxiasiste.reportes.models import HistorialEvento
 
@@ -86,6 +87,7 @@ def desbloquear_si_al_dia(socio):
     if levantados and socio.estado_socio == 'BLOQUEADO' and not Bloqueo.objects.filter(socio=socio, activo=1).exists():
         socio.estado_socio = 'ACTIVO'
         socio.save(update_fields=['estado_socio'])
+        movil_bloqueo.reconectar(socio)
 
 
 @transaction.atomic

@@ -10,6 +10,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.viewsets import ModelViewSet
 
+from taxiasiste.moviles import bloqueo as movil_bloqueo
 from taxiasiste.reportes.auditoria import AuditaEdicion, registrar
 from taxiasiste.usuarios.bajas import BajaError, dar_de_baja_socio, reactivar_socio
 from taxiasiste.usuarios.confirmacion import RequiereConfirmacion
@@ -160,6 +161,7 @@ class SocioViewSet(AuditaEdicion, ModelViewSet):
         estado_anterior = socio.estado_socio
         socio.estado_socio = 'ACTIVO'
         socio.save(update_fields=['estado_socio'])
+        movil_bloqueo.reconectar(socio)
         registrar(request, 'SOCIO', socio.pk, 'DESBLOQUEADO', anterior=estado_anterior, nuevo='ACTIVO', detalle=str(socio))
         return Response({'message': f'{socio} desbloqueado.', 'estado_socio': socio.estado_socio})
 

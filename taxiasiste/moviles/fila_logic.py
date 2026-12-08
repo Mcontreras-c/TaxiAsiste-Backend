@@ -6,7 +6,7 @@ Reglas de la fila virtual que se aplican con el paso del tiempo:
 * Llamado con "Voy": el conductor llamado tiene FILA_LLAMADO_SEGUNDOS para confirmar.
   Si no lo hace pasa al final de la fila; si le ocurre dos veces seguidas se retira
   (motivo_salida='no_respondio'). Confirmar una vez vuelve el contador a 0.
-* Socios bloqueados: no entran a la fila y, si ya estaban, salen (motivo_salida='bloqueado').
+* Los bloqueados no entran y, si ya estaban, salen (motivo_salida='bloqueado'): ver bloqueo.py.
 
 Todas las funciones reciben `ahora` para poder probarlas sin esperar. Cada entrada se
 procesa dentro de una transaccion con select_for_update, asi el comando programado y el
@@ -17,7 +17,7 @@ from datetime import timedelta, timezone as dt_timezone
 from django.conf import settings
 from django.core.exceptions import ObjectDoesNotExist
 from django.db import transaction
-from django.db.models import Max, Q
+from django.db.models import Max
 from django.utils import timezone
 
 from .models import FilaBase
@@ -91,34 +91,6 @@ def retirar_inactivos(ahora=None):
             actual.estado = 'RETIRADO'
             actual.fecha_salida = ahora
             actual.motivo_salida = 'inactividad'
-            actual.save(update_fields=['estado', 'fecha_salida', 'motivo_salida'])
-            retirados += 1
-    return retirados
-
-
-# ---------- socios bloqueados ----------
-
-def retirar_bloqueados(ahora=None):
-    """
-    Saca de la fila a los moviles de socios BLOQUEADOS. Un llamado ya confirmado con "Voy" no se
-    toca: ese conductor va en camino y termina el servicio. Devuelve cuantos retiro.
-    """
-    ahora = _ahora(ahora)
-    sacables = Q(estado='EN_ESPERA') | Q(estado='LLAMADO', confirmado_en__isnull=True)
-    pks = list(
-        FilaBase.objects.filter(sacables, movil__socio__estado_socio='BLOQUEADO').values_list('pk', flat=True)
-    )
-
-    retirados = 0
-    for pk in pks:
-        with transaction.atomic():
-            # Se vuelve a comprobar con la fila tomada: pudo confirmar o salir entretanto.
-            actual = FilaBase.objects.select_for_update().filter(sacables, pk=pk).first()
-            if actual is None:
-                continue
-            actual.estado = 'RETIRADO'
-            actual.fecha_salida = ahora
-            actual.motivo_salida = 'bloqueado'
             actual.save(update_fields=['estado', 'fecha_salida', 'motivo_salida'])
             retirados += 1
     return retirados

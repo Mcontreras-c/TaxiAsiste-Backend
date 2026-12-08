@@ -10,6 +10,7 @@ from rest_framework.response import Response
 from rest_framework.viewsets import ModelViewSet
 
 from taxiasiste.reportes.auditoria import AuditaEdicion, registrar
+from taxiasiste.moviles import bloqueo
 from taxiasiste.moviles.models import Movil
 from taxiasiste.usuarios.permissions import EsAdminOCentral, EsAdministrador, con_rol, rol_de
 from taxiasiste.utils import campos
@@ -236,9 +237,22 @@ class SolicitudViewSet(ModelViewSet):
             solicitud.origen_lng = lng
             solicitud.save(update_fields=['origen_lat', 'origen_lng'])
 
+    def _rechazo_si_bloqueado(self, request):
+        """A un conductor bloqueado no se le ofrecen viajes (ni los datos de esos pasajeros)."""
+        if rol_de(request) != 'Conductor':
+            return None
+        movil = Movil.objects.select_related('socio').filter(socio__usuario=request.user).first()
+        if movil is None or not bloqueo.esta_bloqueado(movil):
+            return None
+        return Response({'detail': bloqueo.mensaje_conductor(movil.socio, 'tomar viajes')},
+                        status=status.HTTP_403_FORBIDDEN)
+
     @action(detail=False, methods=['get'])
     def pendientes(self, request):
         """Lista solicitudes en estado PENDIENTE."""
+        rechazo = self._rechazo_si_bloqueado(request)
+        if rechazo:
+            return rechazo
         qs = self.queryset.filter(estado='PENDIENTE')
         return Response(SolicitudListSerializer(qs, many=True, context=self.get_serializer_context()).data)
 
@@ -256,6 +270,9 @@ class SolicitudViewSet(ModelViewSet):
         pantalla (no hay polling automatico) -- a proposito, para no gastar
         cuota de Google en cada actualizacion silenciosa.
         """
+        rechazo = self._rechazo_si_bloqueado(request)
+        if rechazo:
+            return rechazo
         lat = _parametro_float(request.query_params, 'lat')
         lng = _parametro_float(request.query_params, 'lng')
         if lat is None or lng is None:
@@ -298,6 +315,10 @@ class SolicitudViewSet(ModelViewSet):
             movil = None
         if movil is None:
             return Response({'detail': 'El móvil indicado no existe.'}, status=status.HTTP_400_BAD_REQUEST)
+        if bloqueo.esta_bloqueado(movil):
+            detalle = (bloqueo.mensaje_conductor(movil.socio, 'tomar viajes') if rol_de(request) == 'Conductor'
+                       else f'El móvil {movil.patente} está bloqueado y no puede recibir viajes. Elige otro móvil.')
+            return Response({'detail': detalle}, status=status.HTTP_409_CONFLICT)
         # la duracion se calcula antes de bloquear el movil: puede llamar a Google
         duracion = agenda_conductor.duracion_carrera_s(solicitud) if agenda_conductor.reservas_activas(movil) else None
 
@@ -391,7 +412,7 @@ class SolicitudViewSet(ModelViewSet):
             # mismo flujo puso (EN_SERVICIO o EN_VIAJE) -- evita reactivar un
             # movil que Central desconecto/bloqueo mientras tanto.
             if solicitud.movil and solicitud.movil.estado_operativo in ('EN_SERVICIO', 'EN_VIAJE'):
-                solicitud.movil.estado_operativo = 'DISPONIBLE'
+                solicitud.movil.estado_operativo = bloqueo.estado_al_quedar_libre(solicitud.movil)
                 solicitud.movil.save(update_fields=['estado_operativo'])
 
         if observacion_limpia:
