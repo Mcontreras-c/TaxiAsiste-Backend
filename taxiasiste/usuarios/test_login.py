@@ -30,7 +30,7 @@ def test_login_usuario_inexistente_devuelve_401(api_client):
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize('rol', ['Administrador', 'Central', 'Tesorero', 'Secretario'])
+@pytest.mark.parametrize('rol', ['Administrador', 'Central', 'Secretario'])
 def test_la_app_trata_a_los_roles_web_como_credenciales_incorrectas(api_client, crear_usuario, rol):
     usuario = crear_usuario('personal1', password='Clave123!', rol_nombre=rol, sesion_actual='sesion-web')
 
@@ -45,8 +45,8 @@ def test_la_app_trata_a_los_roles_web_como_credenciales_incorrectas(api_client, 
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize('rol', ['Conductor', 'Paletero'])
-def test_la_app_deja_entrar_a_conductor_y_paletero(api_client, crear_usuario, rol):
+@pytest.mark.parametrize('rol', ['Conductor', 'Paletero', 'Tesorero'])
+def test_la_app_deja_entrar_a_conductor_paletero_y_tesorero(api_client, crear_usuario, rol):
     crear_usuario('movil1', password='Clave123!', rol_nombre=rol)
 
     resp = api_client.post('/api/login/', {'username': 'movil1', 'password': 'Clave123!', 'cliente': 'app'})

@@ -28,6 +28,9 @@ class LoginSerializer(serializers.Serializer):
 
 # El paletero trabaja solo con la app: no tiene pantallas en el panel web.
 ROLES_SIN_PANEL_WEB = ('Paletero',)
+# El tesorero usa el panel web y ademas la app, para marcar la cobranza semanal en terreno.
+# (ROLES_APP_MOVIL sigue siendo "quien trabaja solo con la app": de eso depende el correo de bienvenida.)
+ROLES_QUE_ENTRAN_EN_APP = (*ROLES_APP_MOVIL, 'Tesorero')
 
 
 def _credenciales_incorrectas():
@@ -52,7 +55,7 @@ def _anotar_ingreso(request, usuario, evento, motivo):
 
 def _rol_permitido(rol, cliente):
     if cliente == 'app':
-        return rol in ROLES_APP_MOVIL
+        return rol in ROLES_QUE_ENTRAN_EN_APP
     if cliente == 'web':
         return rol not in ROLES_SIN_PANEL_WEB
     return True

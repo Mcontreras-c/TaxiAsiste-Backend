@@ -1,6 +1,7 @@
 import re
 from datetime import date
 
+from django.db import transaction
 from django.db.models import Sum
 from django.utils import timezone
 from rest_framework.decorators import action
@@ -410,6 +411,65 @@ class TesoreriaMovimientoViewSet(ModelViewSet):
             'cuotas_pagadas': len(cuotas_atrasadas),
             'total_pagado':  total_pagado,
             'estado_socio':  socio.estado_socio,
+        })
+
+    @action(detail=False, methods=['post'])
+    def anular_pago(self, request):
+        """
+        Deshace un pago de cuota marcado por error. No borra nada: la caja queda con el ingreso
+        original y un egreso de anulacion por el mismo monto. La cuota vuelve a PENDIENTE, o a
+        VENCIDO (y el socio queda bloqueado) si su plazo ya paso.
+        Body: { id_cuota }
+        """
+        id_cuota = campos.dato(request.data, 'id_cuota', campos.entero_positivo, requerido=True)
+        hoy = timezone.now().date()
+
+        with transaction.atomic():
+            # Bloqueo de la fila: dos toques seguidos no anulan dos veces.
+            cuota = Cuota.objects.select_for_update().filter(pk=id_cuota).first()
+            if cuota is None:
+                return Response({'error': 'Cuota no encontrada.'}, status=404)
+            if cuota.estado_pago != 'PAGADO':
+                return Response({'error': 'Esa cuota no figura como pagada.'}, status=400)
+
+            socio = cuota.socio
+            por_tipo = {
+                fila['tipo']: fila['total']
+                for fila in cuota.movimientos.values('tipo').annotate(total=Sum('monto'))
+            }
+            en_caja = (por_tipo.get('INGRESO') or 0) - (por_tipo.get('EGRESO') or 0)
+            if en_caja > 0:
+                TesoreriaMovimiento.objects.create(
+                    usuario_registra=request.user,
+                    cuota=cuota,
+                    tipo='EGRESO',
+                    categoria='CUOTA',
+                    descripcion=f'Anulación pago cuota {cuota.periodo} — {socio}',
+                    monto=en_caja,
+                    fecha=hoy,
+                )
+
+            vencida = cuota.fecha_vencimiento < hoy
+            cuota.estado_pago = 'VENCIDO' if vencida else 'PENDIENTE'
+            cuota.fecha_pago = None
+            cuota.save(update_fields=['estado_pago', 'fecha_pago'])
+
+            if vencida and socio.estado_socio != 'INACTIVO':
+                if not Bloqueo.objects.filter(socio=socio, activo=1, tipo_bloqueo='CUOTA_VENCIDA').exists():
+                    Bloqueo.objects.create(
+                        socio=socio, usuario_registra=request.user, tipo_bloqueo='CUOTA_VENCIDA',
+                        motivo=f'Pago anulado de la cuota del {cuota.periodo}', fecha_inicio=hoy, activo=1,
+                    )
+                socio.estado_socio = 'BLOQUEADO'
+                socio.save(update_fields=['estado_socio'])
+
+            registrar(request, 'CUOTA', cuota.id_cuota, 'PAGO_ANULADO', anterior='PAGADO',
+                      nuevo=cuota.estado_pago, detalle=_detalle_cuota(cuota))
+
+        return Response({
+            'message': 'Pago anulado.',
+            'estado_pago': cuota.estado_pago,
+            'estado_socio': socio.estado_socio,
         })
 
     @action(detail=False, methods=['post'])
