@@ -1,5 +1,7 @@
 from datetime import timedelta
 
+from django.conf import settings
+from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 from rest_framework import serializers, status
@@ -170,23 +172,40 @@ class FilaBaseViewSet(ModelViewSet):
 
     @action(detail=True, methods=['post'])
     def llamar(self, request, pk=None):
-        """Paletero llama al móvil → estado LLAMADO."""
+        """
+        Paletero hace avanzar un móvil de la base a la salida del hospital → estado LLAMADO.
+
+        La salida tiene FILA_SALIDA_CUPOS cupos y un llamado ya ocupa uno, aunque todavía no
+        haya confirmado "Voy": se pueden llamar 2 o 3 a la vez si hay cupos libres, no más.
+        """
         bloqueo.retirar_de_la_fila()
-        entrada = self.get_object()
-        if entrada.motivo_salida == 'bloqueado':
-            return Response(
-                {'detail': 'Este móvil está bloqueado y salió de la fila.'},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-        if entrada.estado != 'EN_ESPERA':
-            return Response(
-                {'detail': f'No se puede llamar un móvil en estado {entrada.estado}.'},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-        entrada.estado = 'LLAMADO'
-        entrada.fecha_llamado = timezone.now()
-        entrada.confirmado_en = None  # un llamado nuevo empieza sin confirmar (parte el plazo de "Voy")
-        entrada.save(update_fields=['estado', 'fecha_llamado', 'confirmado_en'])
+        # Los llamados que no respondieron a tiempo vuelven a la base y liberan su cupo.
+        fila_logic.procesar_llamados_vencidos()
+        with transaction.atomic():
+            # Bloquea la fila activa: dos llamados simultáneos no pueden pasarse del tope.
+            list(FilaBase.objects.select_for_update().filter(estado__in=['EN_ESPERA', 'LLAMADO']))
+            entrada = self.get_object()
+            if entrada.motivo_salida == 'bloqueado':
+                return Response(
+                    {'detail': 'Este móvil está bloqueado y salió de la fila.'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            if entrada.estado != 'EN_ESPERA':
+                return Response(
+                    {'detail': f'No se puede llamar un móvil en estado {entrada.estado}.'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            cupos = settings.FILA_SALIDA_CUPOS
+            if fila_logic.ocupados_salida() >= cupos:
+                return Response(
+                    {'detail': f'La salida del hospital ya tiene sus {cupos} cupos ocupados. '
+                               'Espera a que salga un móvil para llamar a otro.'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            entrada.estado = 'LLAMADO'
+            entrada.fecha_llamado = timezone.now()
+            entrada.confirmado_en = None  # un llamado nuevo empieza sin confirmar (parte el plazo de "Voy")
+            entrada.save(update_fields=['estado', 'fecha_llamado', 'confirmado_en'])
         return Response(self.get_serializer(entrada).data)
 
     @action(detail=True, methods=['post'])

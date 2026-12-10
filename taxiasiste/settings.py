@@ -41,6 +41,9 @@ PANEL_WEB_URL = config('PANEL_WEB_URL', default='')
 FILA_INACTIVIDAD_MIN = config('FILA_INACTIVIDAD_MIN', default=5, cast=int)
 # Segundos que tiene un conductor llamado para pulsar "Voy" antes de pasar al final de la fila.
 FILA_LLAMADO_SEGUNDOS = config('FILA_LLAMADO_SEGUNDOS', default=180, cast=int)
+# Cupos de la salida del hospital: los moviles que ya confirmaron "Voy" y los llamados que van
+# en camino ocupan un cupo; con todos ocupados el paletero no puede llamar a otro de la base.
+FILA_SALIDA_CUPOS = config('FILA_SALIDA_CUPOS', default=3, cast=int)
 
 # Dominios o IP por los que responde la API, separados por coma. Con DEBUG apagado (servidor) hay
 # que indicarlos en el .env: ALLOWED_HOSTS=midominio.cl. Si faltan, solo responde en el propio equipo.

@@ -54,6 +54,47 @@ def segundos_restantes(entrada, ahora=None):
     return max(0, int((vence - _ahora(ahora)).total_seconds()))
 
 
+# ---------- las dos filas: la base y la salida del hospital ----------
+#
+# No hay una tabla por fila: el estado de cada entrada dice en cual esta.
+#   EN_ESPERA                  -> fila base (sin limite, en orden de llegada)
+#   LLAMADO sin "Voy"          -> va en camino a la salida: ya ocupa un cupo
+#   LLAMADO con "Voy"          -> en la salida del hospital (settings.FILA_SALIDA_CUPOS cupos)
+#   RETIRADO                   -> salio (cargo pasajero o se retiro)
+
+def ocupados_salida():
+    """Cupos de la salida ocupados: los que ya llegaron y los llamados que van en camino."""
+    return FilaBase.objects.filter(estado='LLAMADO').count()
+
+
+def _orden(fecha, pk):
+    # Sin fecha (dato incompleto) va al final; el id desempata y deja el orden estable.
+    return (fecha is None, fecha, pk)
+
+
+def lugares():
+    """
+    {id_fila: lugar} de las entradas activas, sin huecos, para mostrar al conductor y al paletero:
+
+    * Fila base: 1, 2, 3... en el orden en que llegaron. Cuando alguien sale, los de atras suben.
+    * Salida del hospital: primero los que ya confirmaron "Voy", en el orden en que confirmaron,
+      y despues los llamados que aun van en camino, en el orden en que los llamaron. Es el
+      lugar que tomaran al llegar; si salen los de adelante, suben.
+    """
+    activos = list(FilaBase.objects.filter(estado__in=['EN_ESPERA', 'LLAMADO']))
+    base = sorted((e for e in activos if e.estado == 'EN_ESPERA'),
+                  key=lambda e: (e.posicion, _orden(e.fecha_ingreso, e.pk)))
+    llegaron = sorted((e for e in activos if e.estado == 'LLAMADO' and e.confirmado_en),
+                      key=lambda e: _orden(e.confirmado_en, e.pk))
+    en_camino = sorted((e for e in activos if e.estado == 'LLAMADO' and not e.confirmado_en),
+                       key=lambda e: _orden(e.fecha_llamado, e.pk))
+    lugares_por_id = {}
+    for grupo in (base, llegaron + en_camino):
+        for lugar, entrada in enumerate(grupo, start=1):
+            lugares_por_id[entrada.pk] = lugar
+    return lugares_por_id
+
+
 # ---------- inactividad ----------
 
 def _ultima_actividad(entrada):

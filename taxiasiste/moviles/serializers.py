@@ -157,8 +157,20 @@ class FilaBaseSerializer(serializers.ModelSerializer):
             'estado', 'fecha_llamado', 'fecha_salida',  # solo cambian con las acciones de la fila
         ]
 
+    def _lugares(self):
+        """Lugar real de cada entrada activa, calculado una sola vez por respuesta."""
+        if '_lugares_fila' not in self.context:
+            self.context['_lugares_fila'] = fila_logic.lugares()
+        return self.context['_lugares_fila']
+
     def to_representation(self, instance):
-        return _proteger_socio(self, instance.movil.socio, super().to_representation(instance))
+        datos = super().to_representation(instance)
+        # 'posicion' se guarda al entrar a la fila y no se corrige cuando alguien sale: se muestra
+        # el lugar real (sin huecos) de la fila base o de la salida del hospital.
+        lugar = self._lugares().get(instance.pk)
+        if lugar is not None:
+            datos['posicion'] = lugar
+        return _proteger_socio(self, instance.movil.socio, datos)
 
     def get_confirmado(self, obj):
         return obj.confirmado_en is not None
