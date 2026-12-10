@@ -266,6 +266,23 @@ def calcular_rango_tarifa(distancia_m, duracion_s, duracion_libre_s, duracion_pe
     return minima, max(minima, maxima)
 
 
+# Tope del rango que se le muestra a quien cotiza. El maximo de arriba es el peor caso posible y
+# suele quedar muy lejos de lo que marca el taximetro ("entre $26.100 y $28.700"); para responder
+# en la calle sirve mas un rango corto cerca del valor menor. El sindicato prefiere eso aunque,
+# con mucho trafico, el taximetro pueda pasarse un poco del maximo mostrado.
+MARGEN_MAXIMO_PORCENTAJE = 6
+
+
+def acotar_rango(minima, maxima):
+    """
+    Rango que se muestra: el maximo teorico, pero sin pasar de MARGEN_MAXIMO_PORCENTAJE sobre el
+    minimo, en pasos de un tic (el taximetro solo marca minimo + N * VALOR_TIC) y con al menos un
+    tic de margen. Si el maximo teorico ya es menor, se deja tal cual (sin atraso queda un solo valor).
+    """
+    margen_tics = max(1, minima * MARGEN_MAXIMO_PORCENTAJE // 100 // VALOR_TIC)
+    return minima, min(maxima, minima + margen_tics * VALOR_TIC)
+
+
 def _duraciones_trafico_pesado(origen, destino):
     """
     Duracion de cada ruta con trafico pesado (modelo 'pessimistic' de Google),
@@ -464,9 +481,9 @@ def cotizar_tarifa(request):
         duracion_libre_s = leg['duration']['value']
         resumen = r.get('summary') or 'Ruta'
         duracion_pesada_s = pesadas.get(resumen)
-        tarifa_minima, tarifa_maxima = calcular_rango_tarifa(
+        tarifa_minima, tarifa_maxima = acotar_rango(*calcular_rango_tarifa(
             distancia_m, duracion_s, duracion_libre_s, duracion_pesada_s,
-        )
+        ))
         rutas.append({
             'resumen': resumen,
             'distancia_m': distancia_m,

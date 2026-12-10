@@ -1,6 +1,6 @@
 import pytest
 
-from taxiasiste.views import calcular_rango_tarifa, calcular_tarifa_estimada
+from taxiasiste.views import acotar_rango, calcular_rango_tarifa, calcular_tarifa_estimada
 
 
 class _Resp:
@@ -146,15 +146,16 @@ def test_sin_trafico_el_rango_es_un_solo_valor(autenticar, crear_usuario, monkey
 
 
 @pytest.mark.django_db
-def test_con_trafico_el_maximo_suma_el_atraso_detenido(autenticar, crear_usuario, monkeypatch):
-    # 5500 m: 27,5 tics. 9 min sin trafico, 11 min con trafico -> atraso de 2 min = 2 tics.
+def test_con_trafico_el_maximo_sube_pero_con_el_tope_del_margen(autenticar, crear_usuario, monkeypatch):
+    # 5500 m: 27,5 tics. 9 min sin trafico, 11 min con trafico -> el maximo teorico seria
+    # 500 + ceil(27,5 + 2) = 30 tics = 6500, pero el rango mostrado solo sube un tic sobre el minimo.
     monkeypatch.setattr('taxiasiste.views.requests.get', _fake_get([], [('Ruta A', 5500, 540, 660)]))
     client = autenticar(crear_usuario('rango2', rol_nombre='Conductor'))
 
     ruta = client.get('/api/cotizar_tarifa/', {'destino_texto': 'Plaza'}).data['rutas'][0]
 
     assert ruta['tarifa_minima'] == 6100  # 500 + 28 tics (distancia)
-    assert ruta['tarifa_maxima'] == 6500  # 500 + ceil(27,5 + 2) = 30 tics
+    assert ruta['tarifa_maxima'] == 6300  # 6 % de 6100 = 366 -> 1 tic de margen
     assert ruta['tarifa_estimada'] == ruta['tarifa_minima']  # el campo de siempre no cambia
     assert ruta['duracion_s'] == 660 and ruta['duracion_libre_s'] == 540
 
@@ -169,7 +170,7 @@ def test_cada_ruta_alternativa_trae_su_propio_rango(autenticar, crear_usuario, m
 
     a, b = client.get('/api/cotizar_tarifa/', {'destino_texto': 'Plaza'}).data['rutas']
 
-    assert (a['tarifa_minima'], a['tarifa_maxima']) == (6100, 6500)
+    assert (a['tarifa_minima'], a['tarifa_maxima']) == (6100, 6300)
     assert (b['tarifa_minima'], b['tarifa_maxima']) == (6500, 6500)
 
 
@@ -201,7 +202,8 @@ def test_el_maximo_nunca_es_menor_que_el_minimo(distancia_m, libre_s, extra_s):
 
 @pytest.mark.django_db
 def test_el_maximo_usa_el_trafico_pesado_de_google_si_es_peor(autenticar, crear_usuario, monkeypatch):
-    # Ahora sin atraso (9 min libres y con trafico), pero Google estima 15 min con trafico pesado.
+    # Ahora sin atraso (9 min libres y con trafico), pero Google estima 15 min con trafico pesado:
+    # el maximo teorico es 7300, que el tope del margen recorta a 6300.
     llamadas = []
     monkeypatch.setattr('taxiasiste.views.requests.get', _fake_get(
         llamadas, [('Ruta A', 5500, 540, 540)], pesadas=[('Ruta A', 5500, 540, 900)],
@@ -211,7 +213,7 @@ def test_el_maximo_usa_el_trafico_pesado_de_google_si_es_peor(autenticar, crear_
     ruta = client.get('/api/cotizar_tarifa/', {'destino_texto': 'Plaza'}).data['rutas'][0]
 
     assert ruta['tarifa_minima'] == 6100  # el minimo no cambia: 500 + 28 tics de distancia
-    assert ruta['tarifa_maxima'] == 7300  # 500 + ceil(27,5 + 6 min de atraso) = 34 tics
+    assert ruta['tarifa_maxima'] == 6300
     assert ruta['duracion_trafico_pesado_s'] == 900
     directions = [p for u, p in llamadas if 'directions' in u]
     assert [p.get('traffic_model') for p in directions] == [None, 'pessimistic']  # la principal va primero
@@ -226,7 +228,7 @@ def test_si_el_trafico_de_ahora_ya_es_peor_que_el_pesado_manda_el_de_ahora(auten
 
     ruta = client.get('/api/cotizar_tarifa/', {'destino_texto': 'Plaza'}).data['rutas'][0]
 
-    assert ruta['tarifa_maxima'] == 7300  # atraso de ahora: 6 min
+    assert ruta['tarifa_maxima'] == 6300  # el atraso de ahora (6 min) daria 7300; el tope lo recorta
 
 
 @pytest.mark.django_db
@@ -238,7 +240,7 @@ def test_si_la_ruta_no_aparece_en_la_consulta_pesada_se_ignora(autenticar, crear
 
     ruta = client.get('/api/cotizar_tarifa/', {'destino_texto': 'Plaza'}).data['rutas'][0]
 
-    assert ruta['tarifa_maxima'] == 6500  # solo el atraso de ahora (2 min)
+    assert ruta['tarifa_maxima'] == 6300  # solo cuenta el atraso de ahora (2 min = 6500), recortado por el tope
     assert ruta['duracion_trafico_pesado_s'] is None
 
 
@@ -270,9 +272,38 @@ def test_si_falla_la_consulta_de_trafico_pesado_el_cotizador_sigue_funcionando(
 
     assert resp.status_code == 200
     ruta = resp.data['rutas'][0]
-    assert (ruta['tarifa_minima'], ruta['tarifa_maxima']) == (6100, 6500)
+    assert (ruta['tarifa_minima'], ruta['tarifa_maxima']) == (6100, 6300)
 
 
 def test_rango_con_duracion_pesada():
     assert calcular_rango_tarifa(5500, 540, 540, 900) == (6100, 7300)
     assert calcular_rango_tarifa(5500, 540, 540, None) == (6100, 6100)
+
+
+# ---------- tope del rango mostrado ----------
+
+@pytest.mark.parametrize('minima, esperado', [
+    (3500, 3700),     # 6 % = 210 -> 1 tic
+    (5000, 5200),     # 6 % = 300 -> 1 tic
+    (6100, 6300),
+    (10100, 10700),   # 6 % = 606 -> 3 tics
+    (26100, 27500),   # 6 % = 1566 -> 7 tics (antes llegaba a 28700)
+    (500, 700),       # nunca menos de un tic de margen
+])
+def test_el_tope_limita_el_maximo_a_unos_tics_sobre_el_minimo(minima, esperado):
+    assert acotar_rango(minima, minima + 5000) == (minima, esperado)
+
+
+def test_el_tope_no_sube_un_maximo_que_ya_es_menor():
+    assert acotar_rango(26100, 26500) == (26100, 26500)
+    assert acotar_rango(5000, 5000) == (5000, 5000)  # sin atraso sigue siendo un solo valor
+
+
+@pytest.mark.parametrize('distancia_m', [150, 1999, 5500, 12000, 25600, 80000])
+@pytest.mark.parametrize('libre_s', [60, 300, 1800, 7200])
+@pytest.mark.parametrize('extra_s', [0, 120, 600, 3600])
+def test_el_rango_mostrado_nunca_pasa_del_margen(distancia_m, libre_s, extra_s):
+    minima, maxima = acotar_rango(*calcular_rango_tarifa(distancia_m, libre_s + extra_s, libre_s))
+
+    assert minima <= maxima <= minima + max(200, minima * 6 // 100)
+    assert (maxima - minima) % 200 == 0  # el taximetro avanza de a un tic
