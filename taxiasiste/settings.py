@@ -296,17 +296,19 @@ CORS_ALLOW_HEADERS = (*default_headers, 'x-confirmacion')
 # --- Reservas (viajes programados) ---------------------------------------
 # Todo en un solo lugar para ajustar las reglas sin tocar codigo.
 RESERVA_MARGEN_MIN = 15               # colchon antes y despues de cada reserva
-# Se agenda para hoy o para manana, con recogidas dentro de este horario (hora de Chile).
-RESERVA_RECOGIDA_DESDE = '06:00'
-RESERVA_RECOGIDA_HASTA = '18:00'
+# Se agenda para hoy o para manana, a cualquier hora. Para limitar las recogidas, poner 'HH:MM' en las dos
+# (hora de Chile).
+RESERVA_RECOGIDA_DESDE = ''
+RESERVA_RECOGIDA_HASTA = ''
 # Reparto parejo: tope de reservas de un conductor para un mismo dia. El tope se libera cuando
 # faltan RESERVA_LIBERA_TOPE_H horas y la reserva sigue sin conductor, para no dejar botado al pasajero.
 RESERVA_MAX_POR_DIA = 2
 RESERVA_LIBERA_TOPE_H = 2
 # Horario en que se atiende el registro de carreras (solicitudes y reservas), hora de Chile.
-# Se puede cambiar por variable de entorno; dejarlas vacias quita la restriccion.
-ATENCION_DESDE = config('ATENCION_DESDE', default='06:30')
-ATENCION_HASTA = config('ATENCION_HASTA', default='17:00')
+# Vacias = sin limite (el sistema funciona siempre). El horario de la central telefonica es un acuerdo del
+# sindicato, no una restriccion del programa. Se puede limitar por variable de entorno.
+ATENCION_DESDE = config('ATENCION_DESDE', default='')
+ATENCION_HASTA = config('ATENCION_HASTA', default='')
 # Duracion supuesta (recogida -> hospital) cuando no se puede calcular la de una carrera del dia.
 CARRERA_DURACION_SUPUESTA_S = 20 * 60
 RESERVA_ANTICIPACION_MIN = 30         # minimo de anticipacion al crear una reserva

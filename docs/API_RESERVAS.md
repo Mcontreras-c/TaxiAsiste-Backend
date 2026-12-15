@@ -8,9 +8,9 @@ convertir a hora local solo al mostrarlas, siempre en **formato 24 h**.
 
 | Regla | Valor | Ajustable en `settings.py` |
 |---|---|---|
-| Horario en que se registran carreras (solicitudes y reservas) | 06:30 a 17:00 | `ATENCION_DESDE` / `ATENCION_HASTA` (también variables de entorno; vacías = sin límite) |
+| Horario en que se registran carreras (solicitudes y reservas) | sin límite | `ATENCION_DESDE` / `ATENCION_HASTA` (también variables de entorno; vacías = sin límite) |
 | Días que se pueden agendar | hoy y mañana | — |
-| Horario de recogidas agendadas | 06:00 a 18:00 | `RESERVA_RECOGIDA_DESDE` / `RESERVA_RECOGIDA_HASTA` |
+| Horario de recogidas agendadas | sin límite | `RESERVA_RECOGIDA_DESDE` / `RESERVA_RECOGIDA_HASTA` (vacías = sin límite) |
 | Anticipación mínima al crear | 30 min | `RESERVA_ANTICIPACION_MIN` |
 | Máximo de reservas de un conductor para un mismo día | 2 | `RESERVA_MAX_POR_DIA` |
 | El tope se libera si sigue sin conductor faltando | 2 h para la recogida | `RESERVA_LIBERA_TOPE_H` |

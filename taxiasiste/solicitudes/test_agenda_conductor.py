@@ -82,6 +82,11 @@ def test_manana_a_media_manana_se_puede_aunque_falten_mas_de_24_horas(horarios):
     assert reservas_logic.error_recogida(_chile(3, 11), _chile(2, 9)) is None
 
 
+def test_por_defecto_se_agenda_a_cualquier_hora():
+    for recogida in (_chile(2, 23, 30), _chile(3, 0, 0), _chile(3, 4, 15)):
+        assert reservas_logic.error_recogida(recogida, _chile(2, 20)) is None
+
+
 def test_sin_horarios_configurados_no_se_restringe():
     assert reservas_logic.error_atencion(_chile(2, 3)) is None
 
