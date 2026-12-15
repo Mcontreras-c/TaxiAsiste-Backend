@@ -72,6 +72,15 @@ def _orden(fecha, pk):
     return (fecha is None, fecha, pk)
 
 
+def _clave_base(e):
+    return (e.posicion, _orden(e.fecha_ingreso, e.pk))
+
+
+def primero_de_la_base():
+    """El que lleva mas tiempo esperando en la fila base (el lugar 1), o None si esta vacia."""
+    return min(FilaBase.objects.filter(estado='EN_ESPERA'), key=_clave_base, default=None)
+
+
 def lugares():
     """
     {id_fila: lugar} de las entradas activas, sin huecos, para mostrar al conductor y al paletero:
@@ -82,8 +91,7 @@ def lugares():
       lugar que tomaran al llegar; si salen los de adelante, suben.
     """
     activos = list(FilaBase.objects.filter(estado__in=['EN_ESPERA', 'LLAMADO']))
-    base = sorted((e for e in activos if e.estado == 'EN_ESPERA'),
-                  key=lambda e: (e.posicion, _orden(e.fecha_ingreso, e.pk)))
+    base = sorted((e for e in activos if e.estado == 'EN_ESPERA'), key=_clave_base)
     llegaron = sorted((e for e in activos if e.estado == 'LLAMADO' and e.confirmado_en),
                       key=lambda e: _orden(e.confirmado_en, e.pk))
     en_camino = sorted((e for e in activos if e.estado == 'LLAMADO' and not e.confirmado_en),

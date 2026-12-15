@@ -90,6 +90,48 @@ def test_los_numeros_guardados_con_huecos_se_muestran_sin_huecos(en_base):
     assert fila_logic.lugares() == {a.pk: 1, b.pk: 2}
 
 
+# ============ Se llama siempre al primero ============
+
+@pytest.mark.django_db
+def test_solo_se_puede_llamar_al_primero_de_la_base(paletero, en_base):
+    _, primero = en_base()
+    _, segundo = en_base()
+
+    respuesta = paletero().post(url(segundo, 'llamar'))
+
+    assert respuesta.status_code == 400
+    assert primero.movil.patente in respuesta.data['detail']
+    segundo.refresh_from_db()
+    assert segundo.estado == 'EN_ESPERA'
+
+
+@pytest.mark.django_db
+def test_el_segundo_se_puede_llamar_cuando_el_primero_ya_fue_llamado(paletero, en_base):
+    _, primero = en_base()
+    _, segundo = en_base()
+
+    assert paletero().post(url(primero, 'llamar')).status_code == 200
+    assert paletero().post(url(segundo, 'llamar')).status_code == 200
+
+
+@pytest.mark.django_db
+def test_el_segundo_pasa_a_ser_el_primero_cuando_el_primero_sale_de_la_base(paletero, en_base):
+    _, primero = en_base()
+    _, segundo = en_base()
+    paletero().post(url(primero, 'retirar'))
+
+    assert paletero().post(url(segundo, 'llamar')).status_code == 200
+
+
+@pytest.mark.django_db
+def test_el_orden_lo_da_la_llegada_aunque_el_numero_guardado_tenga_huecos(paletero, en_base):
+    _, a = en_base(posicion=4)
+    _, b = en_base(posicion=9)
+
+    assert paletero().post(url(b, 'llamar')).status_code == 400
+    assert paletero().post(url(a, 'llamar')).status_code == 200
+
+
 # ============ Los cupos de la salida del hospital ============
 
 @pytest.mark.django_db
@@ -209,3 +251,24 @@ def test_un_conductor_puede_dejar_su_lugar_en_la_salida(autenticar, paletero, en
     e1.refresh_from_db()
     assert e1.estado == 'RETIRADO' and e1.motivo_salida is None  # lo decidio una persona
     assert fila_logic.lugares() == {e2.pk: 1}
+
+
+# ============ Lo que piden las pantallas: ?vigentes=1 ============
+
+@pytest.mark.django_db
+def test_vigentes_trae_las_dos_filas_y_solo_las_salidas_recientes(paletero, en_base):
+    _, en_la_base = en_base()
+    _, llamado = en_base()
+    _, salio_hace_poco = en_base()
+    _, salio_hace_dias = en_base()
+    FilaBase.objects.filter(pk=llamado.pk).update(estado='LLAMADO', fecha_llamado=timezone.now())
+    FilaBase.objects.filter(pk=salio_hace_poco.pk).update(estado='RETIRADO', fecha_salida=timezone.now() - timedelta(minutes=10))
+    FilaBase.objects.filter(pk=salio_hace_dias.pk).update(estado='RETIRADO', fecha_salida=timezone.now() - timedelta(days=3))
+
+    por_defecto = {e['id_fila'] for e in paletero().get('/api/fila-base/').data}
+    vigentes = {e['id_fila'] for e in paletero().get('/api/fila-base/?vigentes=1').data}
+    todos = {e['id_fila'] for e in paletero().get('/api/fila-base/?todos=1').data}
+
+    assert por_defecto == {en_la_base.pk}                                   # como antes
+    assert vigentes == {en_la_base.pk, llamado.pk, salio_hace_poco.pk}
+    assert todos == {en_la_base.pk, llamado.pk, salio_hace_poco.pk, salio_hace_dias.pk}

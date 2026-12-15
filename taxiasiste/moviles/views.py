@@ -127,8 +127,15 @@ class FilaBaseViewSet(ModelViewSet):
         pegado para siempre).
         """
         qs = FilaBase.objects.select_related('movil__socio').order_by('posicion')
-        if self.action == 'list' and self.request.query_params.get('todos', '0') != '1':
-            return qs.filter(estado='EN_ESPERA')
+        if self.action == 'list':
+            params = self.request.query_params
+            if params.get('vigentes') == '1':
+                # Lo que las pantallas necesitan: las dos filas y quienes salieron hace poco (para avisar por
+                # que salieron). Sin el historial completo, que crece cada dia y se pedia cada pocos segundos.
+                desde = timezone.now() - timedelta(minutes=settings.FILA_SALIDAS_RECIENTES_MIN)
+                return qs.filter(Q(estado__in=['EN_ESPERA', 'LLAMADO']) | Q(estado='RETIRADO', fecha_salida__gte=desde))
+            if params.get('todos', '0') != '1':
+                return qs.filter(estado='EN_ESPERA')
         return qs
 
     def list(self, request, *args, **kwargs):
@@ -175,8 +182,9 @@ class FilaBaseViewSet(ModelViewSet):
         """
         Paletero hace avanzar un móvil de la base a la salida del hospital → estado LLAMADO.
 
-        La salida tiene FILA_SALIDA_CUPOS cupos y un llamado ya ocupa uno, aunque todavía no
-        haya confirmado "Voy": se pueden llamar 2 o 3 a la vez si hay cupos libres, no más.
+        Solo se puede llamar al primero de la base (orden de llegada). La salida tiene
+        FILA_SALIDA_CUPOS cupos y un llamado ya ocupa uno, aunque todavía no haya confirmado
+        "Voy": se pueden llamar 2 o 3 a la vez si hay cupos libres, no más.
         """
         bloqueo.retirar_de_la_fila()
         # Los llamados que no respondieron a tiempo vuelven a la base y liberan su cupo.
@@ -193,6 +201,13 @@ class FilaBaseViewSet(ModelViewSet):
             if entrada.estado != 'EN_ESPERA':
                 return Response(
                     {'detail': f'No se puede llamar un móvil en estado {entrada.estado}.'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            # El orden de llegada se respeta siempre: solo se llama al primero de la base.
+            primero = fila_logic.primero_de_la_base()
+            if primero is not None and primero.pk != entrada.pk:
+                return Response(
+                    {'detail': f'Se llama en orden de llegada: el siguiente es {primero.movil.patente}.'},
                     status=status.HTTP_400_BAD_REQUEST,
                 )
             cupos = settings.FILA_SALIDA_CUPOS
