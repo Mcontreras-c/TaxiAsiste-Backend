@@ -11,11 +11,11 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.viewsets import ModelViewSet, ReadOnlyModelViewSet
 
-from taxiasiste.reportes.auditoria import AuditaEdicion
+from taxiasiste.reportes.auditoria import AuditaEdicion, registrar
 from taxiasiste.usuarios.confirmacion import RequiereConfirmacion
 from taxiasiste.usuarios.permissions import EsAdministrador, con_rol, rol_de
 
-from . import bloqueo, fila_logic
+from . import bloqueo, fila_logic, geocerca
 from .models import SEGUNDOS_ONLINE, FilaBase, Movil, UbicacionActual
 from .permissions import EsPropietarioDelMovilOStaff
 from .serializers import FilaBaseSerializer, MovilSerializer, UbicacionActualSerializer
@@ -104,7 +104,7 @@ class FilaBaseViewSet(ModelViewSet):
     def get_permissions(self):
         if self.action in ('create', 'retirar'):
             return [IsAuthenticated(), con_rol('Administrador', 'Central', 'Paletero', 'Conductor')()]
-        if self.action == 'llamar':
+        if self.action in ('llamar', 'anotar', 'disponibles'):
             return [IsAuthenticated(), con_rol('Administrador', 'Central', 'Paletero')()]
         if self.action in ('update', 'partial_update', 'destroy'):
             return [IsAuthenticated(), EsAdministrador()]
@@ -168,6 +168,8 @@ class FilaBaseViewSet(ModelViewSet):
         ya_activo = FilaBase.objects.filter(movil=movil, estado__in=['EN_ESPERA', 'LLAMADO']).exists()
         if ya_activo:
             raise serializers.ValidationError({'detail': 'Este móvil ya está en la fila.'})
+        if rol_de(self.request) == 'Conductor':
+            geocerca.exigir_estar_en_la_base(movil, self.request.data)
 
         ultima = (
             FilaBase.objects.filter(estado='EN_ESPERA')
@@ -222,6 +224,68 @@ class FilaBaseViewSet(ModelViewSet):
             entrada.confirmado_en = None  # un llamado nuevo empieza sin confirmar (parte el plazo de "Voy")
             entrada.save(update_fields=['estado', 'fecha_llamado', 'confirmado_en'])
         return Response(self.get_serializer(entrada).data)
+
+    @action(detail=False, methods=['get'], url_path='geocerca')
+    def configuracion_geocerca(self, request):
+        """Lo que la app necesita para saber si puede ofrecer 'Entrar a la fila' donde está el conductor."""
+        return Response(geocerca.configuracion())
+
+    @action(detail=False, methods=['get'])
+    def disponibles(self, request):
+        """Móviles que el paletero puede anotar en la paleta: sin bloqueo, sin carrera y fuera de las dos filas."""
+        en_fila = FilaBase.objects.filter(estado__in=['EN_ESPERA', 'LLAMADO']).values('movil_id')
+        moviles = (Movil.objects.select_related('socio')
+                   .exclude(bloqueo.filtro_bloqueados())
+                   .exclude(pk__in=en_fila)
+                   .exclude(estado_operativo__in=['EN_SERVICIO', 'EN_VIAJE'])
+                   .order_by('patente'))
+        return Response([
+            {'id_movil': int(m.pk), 'patente': m.patente, 'socio_nombre': f'{m.socio.nombre} {m.socio.apellido}'.strip()}
+            for m in moviles
+        ])
+
+    @action(detail=False, methods=['post'])
+    def anotar(self, request):
+        """
+        Un móvil avisó por radio que avanzó a paleta: queda directo en la salida del hospital, ya
+        confirmado, sin pasar por la base. Solo se puede con la base vacía, para que nadie le salte
+        el turno a quien está esperando.
+        """
+        try:
+            id_movil = int(request.data.get('movil'))
+        except (TypeError, ValueError):
+            return Response({'detail': 'Indica qué móvil avanzó a paleta.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        bloqueo.retirar_de_la_fila()
+        fila_logic.procesar_llamados_vencidos()
+        with transaction.atomic():
+            list(FilaBase.objects.select_for_update().filter(estado__in=['EN_ESPERA', 'LLAMADO']))
+            movil = Movil.objects.select_for_update().filter(pk=id_movil).first()
+            error = None
+            if movil is None:
+                error = 'Ese móvil no existe.'
+            elif bloqueo.esta_bloqueado(movil):
+                error = 'Este móvil está bloqueado y no puede entrar a la paleta.'
+            elif movil.estado_operativo in ('EN_SERVICIO', 'EN_VIAJE'):
+                error = 'Este móvil tiene una carrera en curso.'
+            elif FilaBase.objects.filter(movil=movil, estado__in=['EN_ESPERA', 'LLAMADO']).exists():
+                error = 'Este móvil ya está en la fila.'
+            elif FilaBase.objects.filter(estado='EN_ESPERA').exists():
+                error = 'Hay móviles esperando en la base. Pide al siguiente en vez de anotar uno directo.'
+            elif fila_logic.ocupados_salida() >= settings.FILA_SALIDA_CUPOS:
+                error = 'La paleta está llena. Despacha un móvil antes de anotar otro.'
+            if error:
+                return Response({'detail': error}, status=status.HTTP_400_BAD_REQUEST)
+
+            # Las tres fechas iguales son la marca de "avanzó por radio" (ver FilaBaseSerializer.get_directo).
+            ahora = timezone.now()
+            entrada = FilaBase.objects.create(
+                movil=movil, posicion=1, estado='LLAMADO',
+                fecha_ingreso=ahora, fecha_llamado=ahora, confirmado_en=ahora,
+            )
+        registrar(request, 'FILA_BASE', entrada.pk, 'ANOTADO_EN_PALETA', nuevo='LLAMADO',
+                  detalle=f'Móvil {movil.patente} anotado directo en la paleta')
+        return Response(self.get_serializer(entrada).data, status=status.HTTP_201_CREATED)
 
     @action(detail=True, methods=['post'])
     def confirmar(self, request, pk=None):

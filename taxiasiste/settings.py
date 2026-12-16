@@ -44,6 +44,12 @@ FILA_LLAMADO_SEGUNDOS = config('FILA_LLAMADO_SEGUNDOS', default=180, cast=int)
 # Cupos de la salida del hospital: los moviles que ya confirmaron "Voy" y los llamados que van
 # en camino ocupan un cupo; con todos ocupados el paletero no puede llamar a otro de la base.
 FILA_SALIDA_CUPOS = config('FILA_SALIDA_CUPOS', default=3, cast=int)
+# Entrar a la fila base solo estando en la base (ver moviles/geocerca.py). Apagado hasta probarlo en terreno.
+# El punto es el centro del lugar donde esperan los moviles (Plaza Yugoslavia, Cerro Navia).
+FILA_GEOCERCA_ACTIVA = config('FILA_GEOCERCA_ACTIVA', default=False, cast=bool)
+FILA_BASE_LAT = config('FILA_BASE_LAT', default=-33.42546, cast=float)
+FILA_BASE_LNG = config('FILA_BASE_LNG', default=-70.74574, cast=float)
+FILA_BASE_RADIO_M = config('FILA_BASE_RADIO_M', default=80, cast=int)
 # Minutos que se sigue mostrando a quien salio de la fila (?vigentes=1), para avisarle por que salio.
 FILA_SALIDAS_RECIENTES_MIN = 60
 

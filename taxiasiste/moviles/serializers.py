@@ -132,6 +132,8 @@ class FilaBaseSerializer(serializers.ModelSerializer):
     confirmado = serializers.SerializerMethodField()
     llamado_vence_en = serializers.SerializerMethodField()
     segundos_restantes = serializers.SerializerMethodField()
+    # Anotado por el paletero porque aviso por radio que avanzo: nunca paso por la base.
+    directo = serializers.SerializerMethodField()
 
     class Meta:
         model = FilaBase
@@ -151,6 +153,7 @@ class FilaBaseSerializer(serializers.ModelSerializer):
             'motivo_salida',
             'llamado_vence_en',
             'segundos_restantes',
+            'directo',
         ]
         read_only_fields = [
             'id_fila', 'posicion', 'fecha_ingreso', 'confirmado_en', 'no_respuestas', 'motivo_salida',
@@ -174,6 +177,9 @@ class FilaBaseSerializer(serializers.ModelSerializer):
 
     def get_confirmado(self, obj):
         return obj.confirmado_en is not None
+
+    def get_directo(self, obj):
+        return obj.confirmado_en is not None and obj.fecha_ingreso == obj.fecha_llamado == obj.confirmado_en
 
     def get_llamado_vence_en(self, obj):
         vence = fila_logic.vence_llamado(obj)
