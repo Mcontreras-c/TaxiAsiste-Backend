@@ -303,6 +303,28 @@ class SolicitudViewSet(ModelViewSet):
         qs = self.queryset.filter(estado__in=['ASIGNADO', 'EN_CURSO'])
         return Response(SolicitudListSerializer(qs, many=True, context=self.get_serializer_context()).data)
 
+    @staticmethod
+    def _estado_con_candado(solicitud):
+        """
+        Relee estado y movil bloqueando la fila hasta que termine la transaccion. Lo leido al
+        entrar a la peticion puede estar viejo: otro movil pudo tomar la solicitud entremedio.
+        """
+        return Solicitud.objects.select_for_update().values_list('estado', 'movil_id').get(pk=solicitud.pk)
+
+    def _ya_no_se_puede_tomar(self, request, estado, movil_actual, movil_id):
+        es_conductor = rol_de(request) == 'Conductor'
+        if estado == 'CANCELADO':
+            detalle = 'Esta solicitud fue cancelada.'
+        elif estado == 'COMPLETADO':
+            detalle = 'Este viaje ya terminó.'
+        elif movil_actual is not None and str(movil_actual) == str(movil_id):
+            detalle = 'Ya tomaste esta solicitud.' if es_conductor else 'Esta solicitud ya está asignada a ese móvil.'
+        elif es_conductor:
+            detalle = 'Otro móvil tomó esta solicitud antes que tú.'
+        else:
+            detalle = 'Esta solicitud ya fue asignada a otro móvil.'
+        return Response({'detail': detalle}, status=status.HTTP_409_CONFLICT)
+
     def _asignar_si_alcanza(self, request, solicitud, movil_id, campos):
         """
         Asigna la carrera del dia al movil solo si le alcanza el tiempo antes de su proxima
@@ -323,6 +345,10 @@ class SolicitudViewSet(ModelViewSet):
         duracion = agenda_conductor.duracion_carrera_s(solicitud) if agenda_conductor.reservas_activas(movil) else None
 
         with transaction.atomic():
+            # primero la solicitud (que la gane un solo movil) y despues el movil, siempre en ese orden
+            estado, movil_actual = self._estado_con_candado(solicitud)
+            if estado != 'PENDIENTE':
+                return self._ya_no_se_puede_tomar(request, estado, movil_actual, movil_id)
             # mismo bloqueo que usa "tomar reserva": las dos cosas no se pueden cruzar a la vez
             movil = Movil.objects.select_for_update().get(pk=movil.pk)
             activas = agenda_conductor.reservas_activas(movil)
@@ -361,6 +387,9 @@ class SolicitudViewSet(ModelViewSet):
             if (objetivo is None and not tomando) or (objetivo is not None and objetivo not in propios):
                 return Response({'detail': 'Esa solicitud no es de tu móvil.'}, status=status.HTTP_403_FORBIDDEN)
 
+        if nuevo_estado == 'ASIGNADO' and solicitud.estado != 'PENDIENTE':
+            return self._ya_no_se_puede_tomar(request, solicitud.estado, solicitud.movil_id, movil_id)
+
         estados_posibles = TRANSICIONES_VALIDAS.get(solicitud.estado, [])
         if nuevo_estado not in estados_posibles:
             return Response(
@@ -374,6 +403,7 @@ class SolicitudViewSet(ModelViewSet):
             )
 
         ahora = timezone.now()
+        estado_leido = solicitud.estado
         update_fields = ['estado']
         solicitud.estado = nuevo_estado
 
@@ -391,35 +421,42 @@ class SolicitudViewSet(ModelViewSet):
                 request, solicitud, movil_id, update_fields + ['movil', 'fecha_asignacion'])
             return error or Response(SolicitudSerializer(solicitud, context=self.get_serializer_context()).data)
 
-        if nuevo_estado == 'EN_CURSO':
-            solicitud.fecha_inicio = ahora
-            update_fields.append('fecha_inicio')
-            # El pasajero ya esta a bordo -> el movil pasa a EN_VIAJE, un
-            # estado/color distinto de EN_SERVICIO (que ahora significa "voy
-            # en camino a buscarlo", puesto en el bloque ASIGNADO de arriba).
-            # Acepta DISPONIBLE tambien por si esta transicion se dispara sin
-            # haber pasado por el flujo normal de ASIGNADO (ver tests).
-            if solicitud.movil and solicitud.movil.estado_operativo in ('DISPONIBLE', 'EN_SERVICIO'):
-                solicitud.movil.estado_operativo = 'EN_VIAJE'
-                solicitud.movil.save(update_fields=['estado_operativo'])
+        with transaction.atomic():
+            if self._estado_con_candado(solicitud)[0] != estado_leido:
+                return Response(
+                    {'detail': 'Esta solicitud cambió hace un momento. Actualiza la pantalla e inténtalo de nuevo.'},
+                    status=status.HTTP_409_CONFLICT,
+                )
 
-        if nuevo_estado in ('COMPLETADO', 'CANCELADO'):
-            solicitud.fecha_termino = ahora
-            update_fields.append('fecha_termino')
-            # Simetrico a los bloques de arriba: el viaje termino (o se
-            # cancelo estando ya ASIGNADO o EN_CURSO) -> vuelve a DISPONIBLE,
-            # pero solo si el estado actual es justo uno de los que este
-            # mismo flujo puso (EN_SERVICIO o EN_VIAJE) -- evita reactivar un
-            # movil que Central desconecto/bloqueo mientras tanto.
-            if solicitud.movil and solicitud.movil.estado_operativo in ('EN_SERVICIO', 'EN_VIAJE'):
-                solicitud.movil.estado_operativo = bloqueo.estado_al_quedar_libre(solicitud.movil)
-                solicitud.movil.save(update_fields=['estado_operativo'])
+            if nuevo_estado == 'EN_CURSO':
+                solicitud.fecha_inicio = ahora
+                update_fields.append('fecha_inicio')
+                # El pasajero ya esta a bordo -> el movil pasa a EN_VIAJE, un
+                # estado/color distinto de EN_SERVICIO (que ahora significa "voy
+                # en camino a buscarlo", puesto en el bloque ASIGNADO de arriba).
+                # Acepta DISPONIBLE tambien por si esta transicion se dispara sin
+                # haber pasado por el flujo normal de ASIGNADO (ver tests).
+                if solicitud.movil and solicitud.movil.estado_operativo in ('DISPONIBLE', 'EN_SERVICIO'):
+                    solicitud.movil.estado_operativo = 'EN_VIAJE'
+                    solicitud.movil.save(update_fields=['estado_operativo'])
 
-        if observacion_limpia:
-            solicitud.observaciones = observacion_limpia
-            update_fields.append('observaciones')
+            if nuevo_estado in ('COMPLETADO', 'CANCELADO'):
+                solicitud.fecha_termino = ahora
+                update_fields.append('fecha_termino')
+                # Simetrico a los bloques de arriba: el viaje termino (o se
+                # cancelo estando ya ASIGNADO o EN_CURSO) -> vuelve a DISPONIBLE,
+                # pero solo si el estado actual es justo uno de los que este
+                # mismo flujo puso (EN_SERVICIO o EN_VIAJE) -- evita reactivar un
+                # movil que Central desconecto/bloqueo mientras tanto.
+                if solicitud.movil and solicitud.movil.estado_operativo in ('EN_SERVICIO', 'EN_VIAJE'):
+                    solicitud.movil.estado_operativo = bloqueo.estado_al_quedar_libre(solicitud.movil)
+                    solicitud.movil.save(update_fields=['estado_operativo'])
 
-        solicitud.save(update_fields=update_fields)
+            if observacion_limpia:
+                solicitud.observaciones = observacion_limpia
+                update_fields.append('observaciones')
+
+            solicitud.save(update_fields=update_fields)
         return Response(SolicitudSerializer(solicitud, context=self.get_serializer_context()).data)
 
     @action(detail=False, methods=['get'])
